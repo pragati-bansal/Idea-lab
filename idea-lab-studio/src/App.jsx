@@ -1,0 +1,1831 @@
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { motion, Reorder, AnimatePresence } from 'framer-motion';
+import * as L from 'lucide-react';
+import {
+  DOMAINS,
+  GROUPS,
+  GROUP_IMG,
+  CATS,
+  PARTS,
+  PM,
+  CHIPS,
+  FIXES,
+  FM,
+  TESTS,
+  STEPS,
+  SCENES,
+  PAIN,
+  MSG,
+  KITS,
+  CHAOS_MODES,
+  CM,
+  evalTests,
+  checkChaos,
+  diagnoseCanvas,
+  resolveCatalog,
+  validateBuild,
+  nextActions,
+  metrics,
+  scoresOf,
+  verdictOf,
+} from './data';
+import { askMentor, detectCliches, defaultFlow, summary, pitchCopy } from './services/aiMentor';
+import { sfx } from './utils/sound';
+import {
+  SparkBurst,
+  AiBadge,
+  ScoreBar,
+  AmbientBackdrop,
+  SpotlightHandlers,
+  VisualBanner,
+} from './components/Effects';
+import Prototype3D from './components/Prototype3D';
+import ModularBuilder from './components/ModularBuilder';
+import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
+import LandingGate from './components/LandingGate';
+
+const KEY = 'idea-lab-studio-v1';
+const AUTH_KEY = 'idea-lab-studio-auth';
+
+const keyForUser = (user) => (user?.email ? `${KEY}-${user.email.toLowerCase()}` : KEY);
+
+function loadProjectState(storageKey) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey)) || {};
+    const merged = { ...init, ...saved };
+    if (!DOMAINS.some((d) => d.name === merged.domain)) {
+      merged.domain = null;
+      merged.step = 1;
+      merged.max = 1;
+    }
+    if (merged.chaos && !CM[merged.chaos]) merged.chaos = null;
+    merged.customParts = Array.isArray(merged.customParts) ? merged.customParts : [];
+    merged.catalogEdits = merged.catalogEdits && typeof merged.catalogEdits === 'object' ? merged.catalogEdits : {};
+    merged.savedTemplates = Array.isArray(merged.savedTemplates) ? merged.savedTemplates : [];
+    merged.partQty = merged.partQty && typeof merged.partQty === 'object' ? merged.partQty : {};
+    merged.sceneObjects = Array.isArray(merged.sceneObjects) ? merged.sceneObjects : [];
+    merged.sceneTheme = typeof merged.sceneTheme === 'string' ? merged.sceneTheme : 'grid';
+    const liveMap = resolveCatalog(merged.customParts, merged.catalogEdits).map;
+    merged.parts = Array.isArray(merged.parts) ? merged.parts.filter((id) => liveMap[id]) : [];
+    merged.fixes = Array.isArray(merged.fixes) ? merged.fixes.filter((id) => FM[id]) : [];
+    merged.picks = Array.isArray(merged.picks) ? merged.picks : [];
+    merged.chips = Array.isArray(merged.chips) ? merged.chips : [];
+    merged.flow = Array.isArray(merged.flow) ? merged.flow : [];
+    merged.step = Math.min(10, Math.max(1, Number(merged.step) || 1));
+    merged.max = Math.min(10, Math.max(merged.step, Number(merged.max) || 1));
+    return merged;
+  } catch {
+    return init;
+  }
+}
+
+const init = {
+  step: 1,
+  max: 1,
+  domain: null,
+  sub: '',
+  custom: false,
+  picks: [],
+  pain: '',
+  chips: [],
+  idea: '',
+  mentor: null,
+  mentorTone: 'roast',
+  flow: [],
+  parts: [],
+  partQty: {},
+  customParts: [],
+  catalogEdits: {},
+  savedTemplates: [],
+  fixes: [],
+  chassis: 'box',
+  finish: 'carbon',
+  sceneTheme: 'grid',
+  sceneObjects: [],
+  partOffsets: {},
+  snapshot3d: null,
+  chaos: null,
+  sound: false,
+  title: '',
+  team: '',
+};
+
+const Ic = ({ n, ...p }) => {
+  const C = L[n] || L.Circle;
+  return <C {...p} />;
+};
+
+const card = 'rounded-2xl card-glass';
+const btn = 'rounded-full px-5 py-2.5 text-sm font-medium transition active:scale-[0.98] disabled:opacity-35 disabled:pointer-events-none';
+const inr = (v) => '₹' + v.toLocaleString('en-IN');
+const COL = { pass: '#10B981', warn: '#F59E0B', fail: '#EF4444' };
+const LAB = { pass: 'Pass', warn: 'Warning', fail: 'Fail' };
+const PAIN_KEYS = Object.keys(PAIN);
+const LANE_LABELS = ['Sense', 'Compute & Power', 'Cloud & UI', 'Housing'];
+
+const top = (p) =>
+  Object.entries(p.reduce((a, t) => ({ ...a, [t]: (a[t] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1])[0][0];
+
+const HeaderText = ({ t, sub, center = false, right }) => (
+  <div className={`mb-8 flex flex-wrap items-end justify-between gap-4 ${center ? 'flex-col items-center text-center' : ''}`}>
+    <div className={center ? 'max-w-xl' : 'max-w-2xl'}>
+      <h1 className="font-display text-3xl leading-[1.12] md:text-[42px]">{t}</h1>
+      {sub && <p className="mt-2.5 text-[15px] leading-relaxed text-mut">{sub}</p>}
+    </div>
+    {right}
+  </div>
+);
+
+export default function App() {
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(AUTH_KEY));
+      return saved?.email ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [authOpen, setAuthOpen] = useState(false);
+
+  const [s, setS] = useState(() => loadProjectState(keyForUser(
+    (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(AUTH_KEY));
+        return saved?.email ? saved : null;
+      } catch {
+        return null;
+      }
+    })()
+  )));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [present, setPresent] = useState(false);
+  const [trayOpen, setTrayOpen] = useState(false);
+
+  const catalog = useMemo(
+    () => resolveCatalog(s.customParts, s.catalogEdits),
+    [s.customParts, s.catalogEdits]
+  );
+
+  const set = (p) => setS((o) => ({ ...o, ...p }));
+
+  useEffect(() => {
+    try {
+      const { snapshot3d: _skip, ...persistable } = s;
+      localStorage.setItem(keyForUser(authUser), JSON.stringify(persistable));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [s, authUser]);
+
+  const handleSignInSuccess = (profile) => {
+    sfx.chime(s.sound);
+    setAuthUser(profile);
+    try {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(profile));
+    } catch {
+      // ignore
+    }
+    const loaded = loadProjectState(keyForUser(profile));
+    if (!loaded.team && profile.name) loaded.team = profile.name;
+    setS(loaded);
+  };
+
+  const handleSignOut = () => {
+    sfx.click(s.sound);
+    try {
+      window.google?.accounts?.id?.disableAutoSelect?.();
+      localStorage.removeItem(AUTH_KEY);
+    } catch {
+      // ignore
+    }
+    setAuthUser(null);
+    setS(loadProjectState(KEY));
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setPresent(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const go = (n) => {
+    sfx.click(s.sound);
+    setMenuOpen(false);
+    setS((o) => ({
+      ...o,
+      step: n,
+      max: Math.max(o.max, n),
+      flow: n === 5 && !o.flow.length ? defaultFlow(o) : o.flow,
+    }));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const triggerChaos = (id) => {
+    set({ chaos: id });
+    setMenuOpen(false);
+    if (id) sfx.warn(s.sound);
+    else sfx.chime(s.sound);
+  };
+
+  const randomChaos = () => {
+    const pool = CHAOS_MODES.filter((c) => c.id !== s.chaos);
+    triggerChaos(pool[Math.floor(Math.random() * pool.length)].id);
+  };
+
+  const resetAll = () => {
+    sfx.click(s.sound);
+    localStorage.removeItem(keyForUser(authUser));
+    setMenuOpen(false);
+    setPresent(false);
+    setS({ ...init, sound: s.sound, team: authUser?.name || '' });
+  };
+
+  const ok =
+    {
+      2: s.sub.trim().length > 3,
+      3: !!s.pain,
+      4: s.chips.length > 0 && s.idea.trim().length > 10,
+      5: s.flow.length >= 3,
+      6: s.parts.length >= 2,
+    }[s.step] ?? true;
+
+  const budgetCap = s.chaos === 'budget30' ? 3500 : 5000;
+  const m = metrics(s, catalog.map);
+  const sc = scoresOf(s, catalog.map);
+  const chaosInfo = checkChaos(s, s.chaos, catalog.map);
+  const buildWarnings = useMemo(() => validateBuild(s.parts, s.fixes, catalog.map), [s.parts, s.fixes, catalog.map]);
+  const P = { s, set, go, present, setPresent, catalog };
+  const View = [S1, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10][s.step];
+
+  const autoBalance = () => {
+    const adds = Array.from(new Set(buildWarnings.map((w) => w.suggest).filter((id) => id && catalog.map[id] && !s.parts.includes(id))));
+    if (!adds.length) return;
+    sfx.chime(s.sound);
+    const nextQty = { ...(s.partQty || {}) };
+    adds.forEach((id) => {
+      nextQty[id] = 1;
+    });
+    set({ parts: [...s.parts, ...adds], partQty: nextQty });
+  };
+
+  const dockQty = (id, delta) => {
+    sfx.click(s.sound);
+    const qMap = s.partQty || {};
+    const next = Math.max(0, (qMap[id] || 1) + delta);
+    if (next <= 0) {
+      const nq = { ...qMap };
+      delete nq[id];
+      set({ parts: s.parts.filter((x) => x !== id), partQty: nq });
+    } else {
+      set({ partQty: { ...qMap, [id]: next } });
+    }
+  };
+
+  return (
+    <AnimatePresence mode="wait">
+      {!authUser ? (
+        <LandingGate key="gate" onSuccess={handleSignInSuccess} />
+      ) : (
+        <motion.div
+          key="studio"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.35 }}
+          className="relative min-h-screen"
+        >
+          <AmbientBackdrop />
+
+      {/* Minimal, spacious top bar */}
+      {!present && (
+        <header className="noprint sticky top-0 z-30 border-b border-white/[0.06] bg-ink/80 backdrop-blur-xl">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3.5">
+            <button onClick={() => go(1)} className="flex items-center gap-2.5 whitespace-nowrap">
+              <span className="grid h-8 w-8 place-items-center rounded-lg border border-acc/30 bg-acc/10 text-acc">
+                <L.Lightbulb size={15} />
+              </span>
+              <span className="font-display text-[17px] tracking-tight">IDEA Lab</span>
+            </button>
+
+            {/* Sleek dot stepper — zero cramped labels */}
+            <div className="flex flex-1 flex-col items-center gap-1.5">
+              <div className="text-[11px] font-medium tracking-wide text-mut">
+                <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
+              </div>
+              <div className="flex w-full max-w-[260px] items-center gap-1.5">
+                {STEPS.map((n, i) => {
+                  const k = i + 1;
+                  const can = k <= s.max;
+                  const cur = k === s.step;
+                  const done = k < s.step;
+                  return (
+                    <button
+                      key={n}
+                      disabled={!can}
+                      onClick={() => go(k)}
+                      title={`${k}. ${n}`}
+                      className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10 transition disabled:cursor-default"
+                    >
+                      <motion.div
+                        className={`h-full rounded-full ${cur ? 'bg-acc' : done ? 'bg-acc/60' : ''}`}
+                        initial={false}
+                        animate={{ width: cur || done ? '100%' : '0%' }}
+                        transition={{ type: 'spring', stiffness: 220, damping: 28 }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Account + Tools controls */}
+            <div className="relative flex items-center gap-2">
+              <AccountButton
+                user={authUser}
+                onOpenSignIn={() => {
+                  sfx.click(s.sound);
+                  setAuthOpen(true);
+                }}
+                onSignOut={handleSignOut}
+              />
+
+              <button
+                onClick={() => {
+                  sfx.click(s.sound);
+                  setMenuOpen((o) => !o);
+                }}
+                aria-label="Workshop tools"
+                className={`grid h-8 w-8 place-items-center rounded-full border transition ${
+                  s.chaos
+                    ? 'border-red-400/50 bg-red-500/15 text-red-300'
+                    : 'border-white/10 text-mut hover:border-white/25 hover:text-tx'
+                }`}
+              >
+                <L.SlidersHorizontal size={14} />
+              </button>
+
+              <AnimatePresence>
+                {menuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                    transition={{ duration: 0.16 }}
+                    className="absolute right-0 top-11 w-72 rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
+                  >
+                    <div className="mb-3 flex items-center justify-between">
+                      <span className="text-xs font-medium text-tx">Workshop Controls</span>
+                      <AiBadge compact />
+                    </div>
+
+                    <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.08] px-3 py-2">
+                      <span className="text-xs text-mut">Workbench sounds</span>
+                      <button
+                        onClick={() => {
+                          const next = !s.sound;
+                          set({ sound: next });
+                          if (next) sfx.chime(true);
+                        }}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                          s.sound ? 'bg-acc text-ink' : 'bg-white/10 text-mut'
+                        }`}
+                      >
+                        {s.sound ? 'On' : 'Off'}
+                      </button>
+                    </div>
+
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-acc">
+                        <L.Zap size={12} />
+                        Faculty Chaos Mode
+                      </span>
+                      {s.chaos && (
+                        <button onClick={() => triggerChaos(null)} className="text-[11px] text-mut underline hover:text-tx">
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {CHAOS_MODES.map((c) => {
+                        const on = s.chaos === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            onClick={() => triggerChaos(on ? null : c.id)}
+                            className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                              on
+                                ? 'border-red-400/50 bg-red-500/10 text-red-200'
+                                : 'border-white/[0.07] text-tx/85 hover:border-acc/40'
+                            }`}
+                          >
+                            <Ic n={c.icon} size={13} className={on ? 'text-red-300' : 'text-acc'} />
+                            <span>{c.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={randomChaos}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-acc px-3 py-1.5 text-xs font-medium text-ink"
+                      >
+                        <L.Shuffle size={12} />
+                        Random twist
+                      </button>
+                      <button
+                        onClick={resetAll}
+                        className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-mut hover:text-tx"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+
+          {/* Slim live Chaos banner only when active */}
+          <AnimatePresence>
+            {s.chaos && CM[s.chaos] && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="overflow-hidden border-t border-white/[0.06]"
+              >
+                <div
+                  className={`mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-2 text-xs ${
+                    chaosInfo.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/[0.12] text-red-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Ic n={CM[s.chaos].icon} size={13} />
+                    <b>{CM[s.chaos].name}:</b> {chaosInfo.msg}
+                  </span>
+                  <button onClick={() => triggerChaos(null)} className="underline opacity-75 hover:opacity-100">
+                    Dismiss
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </header>
+      )}
+
+      {present && (
+        <button
+          onClick={() => setPresent(false)}
+          className="noprint fixed right-5 top-5 z-40 flex items-center gap-1.5 rounded-full border border-white/15 bg-ink/85 px-4 py-2 text-xs font-medium text-tx backdrop-blur hover:border-acc/50"
+        >
+          <L.Minimize2 size={14} />
+          Exit Present
+        </button>
+      )}
+
+      <main className={`mx-auto max-w-5xl px-5 ${present ? 'py-10' : 'pb-36 pt-10 md:pt-12'}`}>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={s.step}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 28 }}
+          >
+            <View {...P} />
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* Collapsible Build Tray + floating bottom dock */}
+      {!present && s.step > 1 && (
+        <div className="noprint fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
+          <AnimatePresence>
+            {trayOpen && s.step >= 6 && s.step <= 9 && (
+              <motion.div
+                initial={{ opacity: 0, y: 14, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 280, damping: 26 }}
+                className="w-full max-w-2xl rounded-3xl border border-white/[0.12] bg-[#141418]/95 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium uppercase tracking-wider text-acc">
+                    Build Tray · {m.count} items · {m.level}
+                  </div>
+                  <button onClick={() => setTrayOpen(false)} className="text-mut hover:text-tx">
+                    <L.X size={15} />
+                  </button>
+                </div>
+
+                {/* Live validation warnings + Auto-Balance */}
+                {buildWarnings.length > 0 && (
+                  <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] px-3.5 py-2.5 text-xs">
+                    <div className="space-y-0.5 text-amber-200">
+                      {buildWarnings.map((w) => (
+                        <div key={w.id}>• {w.msg}</div>
+                      ))}
+                    </div>
+                    <button
+                      onClick={autoBalance}
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-acc px-3 py-1.5 font-medium text-ink hover:brightness-110"
+                    >
+                      <L.Wand2 size={12} />
+                      Auto-Balance
+                    </button>
+                  </div>
+                )}
+
+                {/* Selected component chips with qty controls */}
+                <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
+                  {s.parts.filter((id) => catalog.map[id]).map((id) => {
+                    const p = catalog.map[id];
+                    const q = (s.partQty || {})[id] || 1;
+                    return (
+                      <div
+                        key={id}
+                        className="flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] pl-3 pr-1.5 py-1 text-xs"
+                      >
+                        <span className="max-w-[140px] truncate text-tx">{p.name}</span>
+                        <button onClick={() => dockQty(id, -1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
+                          <L.Minus size={11} />
+                        </button>
+                        <span className="tabular-nums text-acc">×{q}</span>
+                        <button onClick={() => dockQty(id, 1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
+                          <L.Plus size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {!s.parts.length && (
+                    <span className="text-xs text-mut">No parts selected yet. Add a custom part or hit Auto-Balance.</span>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="flex w-full max-w-xl items-center justify-between gap-3 rounded-full border border-white/[0.12] bg-[#141418]/90 px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+            <button
+              onClick={() => go(s.step - 1)}
+              className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm text-mut transition hover:bg-white/5 hover:text-tx"
+            >
+              <L.ArrowLeft size={15} />
+              Back
+            </button>
+
+            {s.step >= 6 && s.step <= 9 && (
+              <button
+                onClick={() => {
+                  sfx.click(s.sound);
+                  setTrayOpen((o) => !o);
+                }}
+                className="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs transition hover:bg-white/5 sm:text-sm"
+              >
+                <span className="tabular-nums">
+                  <b className={m.cost > budgetCap ? 'text-red-300' : 'text-acc'}>{inr(m.cost)}</b>
+                  <span className="hidden text-mut sm:inline"> · {sc.res}% fit</span>
+                </span>
+                {buildWarnings.length > 0 && (
+                  <span className="h-2 w-2 rounded-full bg-amber-400" title={`${buildWarnings.length} warning(s)`} />
+                )}
+                <L.ChevronUp size={14} className={`text-mut transition ${trayOpen ? 'rotate-180' : ''}`} />
+              </button>
+            )}
+
+            {s.step < 10 ? (
+              <button
+                disabled={!ok}
+                onClick={() => go(s.step + 1)}
+                className="sheen-btn flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink transition hover:brightness-110 disabled:pointer-events-none disabled:opacity-35"
+              >
+                Continue
+                <L.ArrowRight size={15} />
+              </button>
+            ) : (
+              <button
+                onClick={() => setPresent(true)}
+                className="flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink"
+              >
+                <L.Maximize2 size={14} />
+                Present
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <GoogleSignInModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onSuccess={handleSignInSuccess}
+      />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/* STEP 1: Spacious Hero + Clean 3-Column Domain Grid */
+function S1({ s, set, go }) {
+  const [g, setG] = useState('All');
+  const [q, setQ] = useState('');
+  const spot = SpotlightHandlers();
+  const gridRef = useRef(null);
+
+  const filtered = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return DOMAINS.filter((d) => {
+      if (g !== 'All' && d.group !== g) return false;
+      if (!query) return true;
+      return (
+        d.name.toLowerCase().includes(query) ||
+        d.desc.toLowerCase().includes(query) ||
+        d.subs.some((x) => x.toLowerCase().includes(query))
+      );
+    });
+  }, [g, q]);
+
+  const surpriseMe = () => {
+    sfx.pop(s.sound);
+    const d = DOMAINS[Math.floor(Math.random() * DOMAINS.length)];
+    const sub = d.subs[Math.floor(Math.random() * d.subs.length)];
+    set({ domain: d.name, sub, custom: false, picks: [], pain: '' });
+    go(2);
+  };
+
+  return (
+    <>
+      <div className="mb-12">
+        <VisualBanner
+          src="/images/hero-lab.jpg"
+          alt="Modern engineering makerspace desk"
+          eyebrow="AICTE IDEA Lab"
+          title="Ditch the cardboard. Build like a founder."
+          subtitle="Pick a real problem, survive a field scenario, get roasted by an AI mentor, wire your system, and pitch a real prototype."
+        >
+          <button
+            onClick={() => gridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className={`${btn} sheen-btn flex items-center gap-2 bg-acc text-ink shadow-[0_8px_28px_rgba(245,158,11,0.3)] hover:brightness-110`}
+          >
+            Start building
+            <L.ArrowDown size={15} />
+          </button>
+          <button
+            onClick={surpriseMe}
+            className={`${btn} flex items-center gap-2 border border-white/20 bg-ink/55 text-tx backdrop-blur-md hover:border-acc/50`}
+          >
+            <L.Shuffle size={14} />
+            Surprise me
+          </button>
+        </VisualBanner>
+      </div>
+
+      {/* Single calm filter row */}
+      <div ref={gridRef} className="mb-7 flex scroll-mt-24 flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap gap-2">
+          {['All', ...GROUPS].map((x) => (
+            <button
+              key={x}
+              onClick={() => {
+                sfx.click(s.sound);
+                setG(x);
+              }}
+              className={`rounded-full px-4 py-1.5 text-sm transition ${
+                g === x
+                  ? 'bg-tx font-medium text-ink'
+                  : 'border border-white/[0.08] text-mut hover:border-white/20 hover:text-tx'
+              }`}
+            >
+              {x}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full sm:w-56">
+          <L.Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mut" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search 25 challenges..."
+            className="w-full rounded-full border border-white/[0.08] bg-surf/70 py-1.5 pl-9 pr-4 text-sm outline-none transition placeholder:text-mut/60 focus:border-acc/50"
+          />
+        </div>
+      </div>
+
+      {/* Airy 3-column grid */}
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {filtered.map((d, i) => (
+          <motion.button
+            layoutId={'d-' + d.name}
+            key={d.name}
+            {...spot}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: Math.min(i * 0.025, 0.25) }}
+            whileHover={{ y: -5 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={() => {
+              sfx.snap(s.sound);
+              set({ domain: d.name, sub: '', custom: false, picks: [], pain: '' });
+              go(2);
+            }}
+            className={`${card} spotlight-card group flex flex-col overflow-hidden text-left transition hover:border-acc/45 hover:shadow-[0_18px_46px_rgba(0,0,0,0.4)] ${
+              s.domain === d.name ? '!border-acc/80' : ''
+            }`}
+          >
+            <div className="relative h-28 w-full overflow-hidden">
+              <img
+                src={GROUP_IMG[d.group]}
+                alt={d.group}
+                className="h-full w-full object-cover opacity-75 transition duration-700 group-hover:scale-105 group-hover:opacity-100"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#16161A] via-[#16161A]/35 to-transparent" />
+              <div className="absolute bottom-3 left-5 grid h-10 w-10 place-items-center rounded-xl border border-acc/30 bg-ink/85 text-acc backdrop-blur transition group-hover:bg-acc group-hover:text-ink">
+                <Ic n={d.icon} size={19} />
+              </div>
+              <L.ArrowUpRight
+                size={16}
+                className="absolute right-4 top-4 text-tx/50 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-acc"
+              />
+            </div>
+
+            <div className="p-5 pt-3">
+              <div className="font-display text-xl leading-snug">{d.name}</div>
+              <p className="mt-1.5 text-sm leading-relaxed text-mut">{d.desc}</p>
+            </div>
+          </motion.button>
+        ))}
+      </div>
+
+      {!filtered.length && (
+        <div className="mt-8 rounded-2xl border border-white/[0.08] p-12 text-center text-mut">
+          Nothing matched "{q}". Try another word or hit <b className="text-acc">Surprise me</b>.
+        </div>
+      )}
+    </>
+  );
+}
+
+/* STEP 2: Focused Sub-problem Picker */
+function S2({ s, set, go }) {
+  const d = DOMAINS.find((x) => x.name === s.domain);
+  const spot = SpotlightHandlers();
+  if (!d) {
+    return (
+      <div className={`${card} mx-auto max-w-md p-10 text-center`}>
+        <p className="text-mut">Pick a problem area first.</p>
+        <button onClick={() => go(1)} className={`${btn} mt-5 bg-acc text-ink`}>
+          Go to Step 1
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-auto max-w-4xl">
+      <div className="mb-10">
+        <VisualBanner
+          compact
+          src={GROUP_IMG[d.group]}
+          alt={d.group}
+          eyebrow={d.group}
+          title={d.name}
+          subtitle="Pick one real issue you have actually seen — or write your own."
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        {d.subs.map((x, i) => {
+          const active = s.sub === x && !s.custom;
+          return (
+            <motion.button
+              key={x}
+              {...spot}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.04 * i }}
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => {
+                sfx.snap(s.sound);
+                set({ sub: x, custom: false, picks: [], pain: '' });
+              }}
+              className={`${card} spotlight-card flex items-center justify-between gap-4 p-6 text-left transition ${
+                active ? '!border-acc bg-acc/10' : 'hover:border-white/25'
+              }`}
+            >
+              <span className="text-lg font-medium">{x}</span>
+              <span
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border transition ${
+                  active ? 'border-acc bg-acc text-ink' : 'border-white/15 text-transparent'
+                }`}
+              >
+                <L.Check size={14} />
+              </span>
+            </motion.button>
+          );
+        })}
+
+        <motion.div layout className="rounded-2xl border border-dashed border-acc/50 bg-acc/[0.04] p-6">
+          {s.custom ? (
+            <>
+              <label className="text-xs font-medium uppercase tracking-wider text-acc">Your observation</label>
+              <textarea
+                autoFocus
+                rows={2}
+                value={s.sub}
+                onChange={(e) => set({ sub: e.target.value })}
+                placeholder="Example: Water tank on our hostel roof overflows every night"
+                className="mt-2 w-full bg-transparent text-sm outline-none placeholder:text-mut/60"
+              />
+            </>
+          ) : (
+            <button
+              onClick={() => {
+                sfx.click(s.sound);
+                set({ custom: true, sub: '', picks: [], pain: '' });
+              }}
+              className="flex h-full min-h-[28px] w-full items-center gap-2 font-medium text-acc"
+            >
+              <L.Plus size={18} />
+              Write your own problem
+            </button>
+          )}
+        </motion.div>
+      </div>
+    </div>
+  );
+}
+
+/* STEP 3: Full-Stage "Be There" Interactive Game */
+function S3({ s, set }) {
+  const group = DOMAINS.find((d) => d.name === s.domain)?.group || 'Infrastructure';
+  const sc = SCENES(s.sub, group);
+  const i = s.picks.length;
+  const [timeLeft, setTimeLeft] = useState(12);
+  const [reaction, setReaction] = useState(null);
+  const reactTimer = useRef(null);
+
+  useEffect(() => () => clearTimeout(reactTimer.current), []);
+
+  useEffect(() => {
+    if (i >= 3 || reaction) return;
+    setTimeLeft(12);
+    const t = setInterval(() => setTimeLeft((x) => Math.max(0, x - 1)), 1000);
+    return () => clearInterval(t);
+  }, [i, reaction]);
+
+  const pick = (tag, reactText) => {
+    sfx.snap(s.sound);
+    clearTimeout(reactTimer.current);
+    setReaction({ tag, text: reactText });
+    reactTimer.current = setTimeout(() => {
+      const p = [...s.picks, tag];
+      setReaction(null);
+      if (p.length === 3) sfx.chime(s.sound);
+      set({ picks: p, pain: p.length === 3 ? PAIN[top(p)] : '' });
+    }, 1050);
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <HeaderText
+        center
+        t="Step into their shoes"
+        sub={`Three fast moments dealing with "${s.sub}". Go with your gut.`}
+      />
+
+      {i < 3 ? (
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={i}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 26 }}
+            className={`${card} relative overflow-hidden p-7 md:p-10`}
+          >
+            {/* Slim countdown progress edge */}
+            <div className="absolute inset-x-0 top-0 h-1 bg-white/5">
+              <motion.div
+                className={`h-full ${timeLeft <= 3 ? 'bg-red-400' : 'bg-acc'}`}
+                animate={{ width: `${(timeLeft / 12) * 100}%` }}
+                transition={{ duration: 0.9, ease: 'linear' }}
+              />
+            </div>
+
+            <div className="mb-6 flex items-center justify-between text-xs text-mut">
+              <span className="font-medium text-acc">Moment {i + 1} / 3</span>
+              <div className="flex gap-1.5">
+                {[0, 1, 2].map((dot) => (
+                  <span
+                    key={dot}
+                    className={`h-1.5 w-6 rounded-full ${
+                      dot < i ? 'bg-emerald-400' : dot === i ? 'bg-acc' : 'bg-white/15'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <p className="font-display mb-8 text-2xl leading-snug md:text-[28px]">{sc[i].q}</p>
+
+            {reaction ? (
+              <motion.div
+                initial={{ scale: 0.96, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                className="rounded-2xl border border-acc/35 bg-acc/10 p-6"
+              >
+                <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-acc">
+                  +1 {reaction.tag}
+                </div>
+                <p className="text-[15px] leading-relaxed text-tx">{reaction.text}</p>
+              </motion.div>
+            ) : (
+              <div className="grid gap-3">
+                {sc[i].o.map(([t, tag, reactText]) => (
+                  <motion.button
+                    whileHover={{ x: 6 }}
+                    whileTap={{ scale: 0.985 }}
+                    key={t}
+                    onClick={() => pick(tag, reactText)}
+                    className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] px-5 py-4 text-left text-[15px] transition hover:border-acc/60 hover:bg-acc/[0.06]"
+                  >
+                    <span>{t}</span>
+                    <span className="shrink-0 text-xs text-mut">{tag}</span>
+                  </motion.button>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      ) : (
+        <motion.div
+          initial={{ scale: 0.92, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+          className="relative overflow-hidden rounded-3xl border border-acc/50 bg-gradient-to-br from-acc/15 via-[#16161A] to-[#16161A] p-9 text-center shadow-[0_24px_70px_rgba(245,158,11,0.12)]"
+        >
+          <SparkBurst triggerKey={s.pain} />
+          <div className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full bg-acc/20 px-3.5 py-1 text-xs font-medium text-acc">
+            <L.Award size={14} />
+            Core user pain unlocked
+          </div>
+          <p className="font-display text-2xl leading-snug md:text-3xl">{s.pain}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {s.picks.map((tag, idx) => (
+              <span key={idx} className="rounded-full border border-white/10 bg-ink/50 px-3 py-1 text-xs text-tx/80">
+                {tag}
+              </span>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              sfx.click(s.sound);
+              set({ picks: [], pain: '' });
+            }}
+            className="mt-6 text-xs text-mut underline hover:text-tx"
+          >
+            Replay scenario
+          </button>
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+/* STEP 4: Clean Solution Studio + "Roast My Idea" */
+function S4({ s, set }) {
+  const [busy, setB] = useState(false);
+  const [phase, setPhase] = useState(0);
+  const [burstKey, setBurstKey] = useState(0);
+  const [mentorError, setMentorError] = useState('');
+  const phaseTimer = useRef(null);
+  const aliveRef = useRef(true);
+  const tone = s.mentorTone || 'roast';
+  const cliches = useMemo(() => detectCliches(s.idea, s.chips), [s.idea, s.chips]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      clearInterval(phaseTimer.current);
+    };
+  }, []);
+
+  const PHASES =
+    tone === 'roast'
+      ? ['Sharpening the red pen...', 'Checking what already exists...', 'Finding a smarter twist...']
+      : ['Scanning for blind spots...', 'Checking real-world solutions...', 'Crafting a creative twist...'];
+
+  const ask = async () => {
+    sfx.pop(s.sound);
+    setB(true);
+    setMentorError('');
+    setPhase(0);
+    clearInterval(phaseTimer.current);
+    phaseTimer.current = setInterval(() => setPhase((p) => (p + 1) % PHASES.length), 650);
+    const m = await askMentor(s, tone);
+    clearInterval(phaseTimer.current);
+    if (!aliveRef.current) return;
+    if (m?.error) {
+      setMentorError(m.error);
+      set({ mentor: null });
+      sfx.warn(s.sound);
+    } else {
+      set({ mentor: m });
+      setBurstKey((k) => k + 1);
+      sfx.chime(s.sound);
+    }
+    setB(false);
+  };
+
+  const applyTwist = () => {
+    if (!s.mentor?.twist) return;
+    sfx.snap(s.sound);
+    if (s.idea.includes(s.mentor.twist)) return;
+    set({ idea: `${s.idea.trim()} Twist: ${s.mentor.twist}` });
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-8 flex items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl md:text-[42px]">Pitch your idea</h1>
+          <p className="mt-2 text-[15px] text-mut">Mix a few approaches, describe it in two lines, and get an honest reality check.</p>
+        </div>
+        <div className="relative hidden h-20 w-20 shrink-0 sm:block">
+          <motion.div
+            className="absolute inset-0 rounded-full bg-acc/25 blur-xl"
+            animate={busy ? { scale: [1, 1.4, 1], opacity: [0.5, 0.95, 0.5] } : { opacity: 0.35 }}
+            transition={{ repeat: Infinity, duration: 1 }}
+          />
+          <img
+            src="/images/mentor-orb.jpg"
+            alt="AI Mentor"
+            className="animate-float-slow relative z-10 h-full w-full rounded-full border border-acc/30 object-cover"
+          />
+        </div>
+      </div>
+
+      {/* Approach chips */}
+      <div className="mb-5 flex flex-wrap gap-2">
+        {CHIPS.map((c) => {
+          const on = s.chips.includes(c);
+          return (
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              key={c}
+              onClick={() => {
+                sfx.click(s.sound);
+                set({ chips: on ? s.chips.filter((x) => x !== c) : [...s.chips, c], mentor: null });
+              }}
+              className={`rounded-full border px-4 py-2 text-sm transition ${
+                on ? 'border-acc bg-acc font-medium text-ink' : 'border-white/[0.08] text-mut hover:border-white/25 hover:text-tx'
+              }`}
+            >
+              {c}
+            </motion.button>
+          );
+        })}
+      </div>
+
+      <textarea
+        rows={4}
+        value={s.idea}
+        onChange={(e) => set({ idea: e.target.value, mentor: null })}
+        placeholder={`How will you solve "${s.sub}"?`}
+        className="w-full rounded-2xl border border-white/[0.1] bg-surf/85 p-5 text-base leading-relaxed outline-none transition placeholder:text-mut/55 focus:border-acc/60"
+      />
+
+      {cliches.length > 0 && (
+        <div className="mt-3 flex items-center gap-2 text-xs text-amber-300">
+          <L.AlertCircle size={14} className="shrink-0" />
+          {cliches[0]}
+        </div>
+      )}
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            disabled={busy || !s.chips.length || s.idea.trim().length <= 10}
+            onClick={ask}
+            className={`${btn} sheen-btn flex items-center gap-2 bg-acc text-ink shadow-[0_8px_28px_rgba(245,158,11,0.28)] hover:brightness-110`}
+          >
+            {busy ? <L.Loader2 size={15} className="animate-spin" /> : tone === 'roast' ? <L.Flame size={15} /> : <L.Sparkles size={15} />}
+            {busy ? PHASES[phase] : tone === 'roast' ? 'Roast My Idea' : 'Ask Mentor'}
+          </button>
+
+          <button
+            onClick={() => set({ mentorTone: tone === 'roast' ? 'coach' : 'roast', mentor: null })}
+            className="text-xs text-mut underline decoration-white/20 underline-offset-4 hover:text-tx"
+          >
+            Mode: {tone === 'roast' ? 'Brutal Senior' : 'Helpful Coach'}
+          </button>
+        </div>
+      </div>
+
+      {mentorError && (
+        <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200">
+          <L.AlertCircle size={15} className="mt-0.5 shrink-0 text-acc" />
+          <span>{mentorError}</span>
+        </div>
+      )}
+
+      {s.mentor && (
+        <div className="relative mt-9">
+          {burstKey > 0 && <SparkBurst triggerKey={burstKey} />}
+          <div className="grid gap-4 md:grid-cols-3">
+            {[
+              ['Blind spot', 'AlertTriangle', s.mentor.flaw, 'text-amber-400'],
+              ['Already exists', 'Search', s.mentor.exists, 'text-tx'],
+              ['Creative twist', 'Sparkles', s.mentor.twist, 'text-emerald-400'],
+            ].map(([t, ic, b, colorCls], i) => (
+              <motion.div
+                key={t}
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.12, type: 'spring', stiffness: 220, damping: 22 }}
+                className={`${card} flex flex-col p-6`}
+              >
+                <div className={`mb-3 flex items-center gap-2 text-sm font-medium ${colorCls}`}>
+                  <Ic n={ic} size={16} />
+                  {t}
+                </div>
+                <p className="flex-1 text-sm leading-relaxed text-tx/85">{b}</p>
+                {t === 'Creative twist' && (
+                  <button
+                    onClick={applyTwist}
+                    className="mt-4 w-fit text-xs font-medium text-emerald-300 underline underline-offset-4 hover:text-emerald-200"
+                  >
+                    + Add to my idea
+                  </button>
+                )}
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* STEP 5: Clean Implementation Plan */
+function S5({ s, set }) {
+  const upd = (id, p) => set({ flow: s.flow.map((f) => (f.id === id ? { ...f, ...p } : f)) });
+  return (
+    <div className="mx-auto max-w-2xl">
+      <HeaderText
+        t="How it works"
+        sub="Drag to reorder stages from input to real-world impact."
+        right={
+          <button
+            onClick={() => set({ flow: defaultFlow(s) })}
+            className="text-xs text-mut underline underline-offset-4 hover:text-tx"
+          >
+            Reset
+          </button>
+        }
+      />
+
+      <div className="relative">
+        <div className="pointer-events-none absolute bottom-6 left-7 top-6 w-px bg-gradient-to-b from-acc/50 via-white/15 to-transparent" />
+        <Reorder.Group axis="y" values={s.flow} onReorder={(flow) => set({ flow })} className="space-y-4">
+          {s.flow.map((f, i) => (
+            <Reorder.Item
+              key={f.id}
+              value={f}
+              whileDrag={{ scale: 1.02, boxShadow: '0 22px 48px rgba(0,0,0,0.55)' }}
+              className={`${card} relative flex cursor-grab gap-4 p-5 active:cursor-grabbing`}
+            >
+              <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-acc/40 bg-acc/10 text-xs font-medium text-acc">
+                {i + 1}
+              </span>
+              <div className="flex-1">
+                <input
+                  value={f.t}
+                  onChange={(e) => upd(f.id, { t: e.target.value })}
+                  className="w-full bg-transparent text-base font-medium text-tx outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={f.d}
+                  onChange={(e) => upd(f.id, { d: e.target.value })}
+                  className="mt-1 w-full resize-none bg-transparent text-sm leading-relaxed text-mut outline-none"
+                />
+              </div>
+              <button
+                aria-label="Remove"
+                onClick={() => set({ flow: s.flow.filter((x) => x.id !== f.id) })}
+                className="self-start p-1 text-mut/60 hover:text-tx"
+              >
+                <L.X size={16} />
+              </button>
+            </Reorder.Item>
+          ))}
+        </Reorder.Group>
+      </div>
+
+      <button
+        onClick={() => {
+          sfx.snap(s.sound);
+          set({ flow: [...s.flow, { id: 'f' + Date.now(), t: 'New stage', d: 'What happens here?' }] });
+        }}
+        className={`${btn} mt-6 flex items-center gap-2 border border-white/[0.12] hover:border-acc/50 hover:text-acc`}
+      >
+        <L.Plus size={15} />
+        Add stage
+      </button>
+    </div>
+  );
+}
+
+/* STEP 6: Open-Ended Modular Sandbox Component Builder */
+function S6({ s, set, catalog }) {
+  return <ModularBuilder s={s} set={set} catalog={catalog} />;
+}
+
+/* STEP 7: Interactive 3D Prototype Studio (+ 2D Flow Toggle) */
+function S7({ s, set, go, catalog }) {
+  const partMap = catalog?.map || PM;
+  const [mode, setMode] = useState('3d');
+  const [run, setRun] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [act, setAct] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [lastMsg, setLastMsg] = useState('Press Run Simulation to watch signals move through your prototype.');
+
+  const issues = useMemo(() => diagnoseCanvas(s.parts, s.fixes, partMap), [s.parts, s.fixes, partMap]);
+  const cols = CATS.map((_, ci) => s.parts.map((i) => partMap[i]).filter((p) => p && p.cat === ci));
+  const nodes = cols.flatMap((c, ci) =>
+    c.map((p, k) => ({ ...p, x: 12.5 + ci * 25, y: 18 + ((k + 1) / (c.length + 1)) * 72 }))
+  );
+
+  const edges = [];
+  let prev = null;
+  [0, 1, 2].forEach((ci) => {
+    const cur = nodes.filter((n) => n.cat === ci);
+    if (!cur.length) return;
+    if (prev) {
+      for (let k = 0; k < Math.max(prev.length, cur.length); k++) {
+        edges.push([prev[k % prev.length], cur[k % cur.length]]);
+      }
+    }
+    prev = cur;
+  });
+
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+
+  useEffect(() => {
+    if (mode !== '2d' || !run || !nodesRef.current.length) {
+      setAct(null);
+      return;
+    }
+    let i = 0;
+    const ms = speed === 2 ? 520 : 1000;
+    const t = setInterval(() => {
+      const list = nodesRef.current;
+      if (!list.length) return;
+      const n = list[i % list.length];
+      setAct(n.id);
+      sfx.tick(s.sound);
+      setLastMsg(MSG[n.cat](n.name));
+      i++;
+    }, ms);
+    return () => clearInterval(t);
+  }, [mode, run, speed, s.sound]);
+
+  const activePart = sel ? partMap[sel] : null;
+
+  return (
+    <div>
+      <HeaderText
+        t="Build your 3D prototype"
+        sub="Your digital replacement for cardboard & glue. Orbit, explode, customize finishes, wire up parts, and watch signals flow."
+        right={
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-full border border-white/10 bg-surf p-0.5 text-xs">
+              {[
+                ['3d', '3D Model'],
+                ['2d', '2D Flow'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    sfx.click(s.sound);
+                    setMode(id);
+                  }}
+                  className={`rounded-full px-3.5 py-1.5 font-medium transition ${
+                    mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {mode === '2d' && (
+              <button
+                disabled={!nodes.length}
+                onClick={() => {
+                  sfx.pop(s.sound);
+                  setRun(!run);
+                }}
+                className={`${btn} sheen-btn flex items-center gap-2 ${
+                  run ? 'border border-acc text-acc' : 'bg-acc text-ink'
+                }`}
+              >
+                {run ? <L.Square size={14} /> : <L.Play size={14} />}
+                {run ? 'Stop' : 'Run'}
+              </button>
+            )}
+          </div>
+        }
+      />
+
+      {mode === '3d' ? (
+        <div className="space-y-3">
+          <Prototype3D s={s} set={set} catalog={catalog} />
+          {issues.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 bg-amber-400/[0.06] px-5 py-3 text-xs text-amber-200">
+              <span>Missing from your 3D build: {issues.map((it) => it.label).join(' · ')}</span>
+              <button onClick={() => go(6)} className="font-medium underline underline-offset-4">
+                Open Parts Picker
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div
+            className={`${card} relative h-[480px] overflow-hidden rounded-3xl`}
+            style={{
+              backgroundImage: 'radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px)',
+              backgroundSize: '26px 26px',
+            }}
+          >
+            <div className="pointer-events-none absolute inset-x-0 top-5 grid grid-cols-4 px-4 text-center text-[11px] font-medium uppercase tracking-[0.14em] text-mut/60">
+              {LANE_LABELS.map((label) => (
+                <div key={label}>{label}</div>
+              ))}
+            </div>
+
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+              {edges.map(([a, b], i) => (
+                <g key={i}>
+                  <motion.line
+                    x1={a.x}
+                    y1={a.y}
+                    x2={b.x}
+                    y2={b.y}
+                    strokeWidth="2"
+                    strokeDasharray="4 6"
+                    vectorEffect="non-scaling-stroke"
+                    stroke={run ? '#F59E0B' : 'rgba(255,255,255,.16)'}
+                    animate={run ? { strokeDashoffset: [0, -20] } : { strokeDashoffset: 0 }}
+                    transition={{ repeat: Infinity, duration: speed === 2 ? 0.45 : 0.85, ease: 'linear' }}
+                  />
+                  {run && (
+                    <motion.circle
+                      r="1.1"
+                      fill="#FBBF24"
+                      initial={{ cx: a.x, cy: a.y }}
+                      animate={{ cx: [a.x, b.x], cy: [a.y, b.y], opacity: [0.3, 1, 0.3] }}
+                      transition={{ repeat: Infinity, duration: speed === 2 ? 0.9 : 1.7, delay: (i * 0.22) % 1.2, ease: 'linear' }}
+                    />
+                  )}
+                </g>
+              ))}
+            </svg>
+
+            {nodes.map((n) => {
+              const isAct = run && act === n.id;
+              const isSel = sel === n.id;
+              return (
+                <motion.button
+                  key={n.id}
+                  onClick={() => {
+                    sfx.click(s.sound);
+                    setSel(isSel ? null : n.id);
+                  }}
+                  style={{ left: n.x + '%', top: n.y + '%', x: '-50%', y: '-50%' }}
+                  animate={{ scale: isAct ? 1.09 : isSel ? 1.05 : 1 }}
+                  className={`absolute z-10 w-36 rounded-2xl border px-3 py-3 text-center text-xs font-medium shadow-xl transition ${
+                    isSel
+                      ? 'border-acc bg-acc/15 text-tx'
+                      : isAct
+                      ? 'border-acc/80 bg-[#18181D] text-tx'
+                      : 'border-white/[0.12] bg-[#16161A]/95 text-tx/90 hover:border-acc/40'
+                  }`}
+                >
+                  {isAct && (
+                    <motion.span
+                      className="pointer-events-none absolute inset-0 rounded-2xl border border-acc"
+                      animate={{ opacity: [0.85, 0], scale: [1, 1.3] }}
+                      transition={{ repeat: Infinity, duration: 0.9 }}
+                    />
+                  )}
+                  <span className={`mx-auto mb-1.5 block h-1.5 w-1.5 rounded-full ${isAct ? 'bg-acc shadow-[0_0_8px_#F59E0B]' : 'bg-mut'}`} />
+                  {n.name}
+                </motion.button>
+              );
+            })}
+
+            {[0, 1, 3].map((ci) => {
+              if (nodes.some((n) => n.cat === ci)) return null;
+              return (
+                <button
+                  key={ci}
+                  onClick={() => go(6)}
+                  style={{ left: 12.5 + ci * 25 + '%', top: '52%', transform: 'translate(-50%, -50%)' }}
+                  className="absolute z-10 w-32 rounded-2xl border border-dashed border-amber-400/50 bg-ink/85 px-3 py-3.5 text-center text-[11px] text-amber-300 backdrop-blur transition hover:bg-amber-500/15"
+                >
+                  + Add {LANE_LABELS[ci]}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-surf/70 px-5 py-3.5 text-sm">
+            <div className="flex items-center gap-2.5 text-tx/90">
+              <span className={`h-2 w-2 rounded-full ${run ? 'bg-acc shadow-[0_0_10px_#F59E0B]' : 'bg-white/25'}`} />
+              <span>{activePart ? `${activePart.name} (${activePart.cost ? inr(activePart.cost) : 'Free'}) — ${activePart.desc}` : lastMsg}</span>
+            </div>
+            <button
+              onClick={() => setSpeed((x) => (x === 1 ? 2 : 1))}
+              className="rounded-full border border-white/10 px-2.5 py-0.5 text-xs text-mut hover:text-tx"
+            >
+              {speed}x
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* STEP 8: Calm Stress Test */
+function S8({ s, catalog }) {
+  const partMap = catalog?.map || PM;
+  const r = evalTests(s.parts, s.fixes, s.chaos, partMap);
+  const [n, setN] = useState(0);
+  const [runId, setRunId] = useState(0);
+
+  useEffect(() => {
+    setN(0);
+    const t = setInterval(() => setN((x) => Math.min(x + 1, 4)), 620);
+    return () => clearInterval(t);
+  }, [runId, s.chaos]);
+
+  const passed = r.filter(([k]) => k === 'pass').length;
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      <HeaderText
+        center
+        t="Real-world stress test"
+        sub="Let’s see how your build survives four harsh Indian field conditions."
+      />
+
+      <div className="space-y-3.5">
+        {TESTS.map(([t, ic], i) => {
+          const done = n > i;
+          const status = r[i][0];
+          return (
+            <div
+              key={`${runId}-${t}`}
+              className={`${card} flex items-center gap-4 p-5 transition`}
+              style={done ? { borderColor: `${COL[status]}45` } : undefined}
+            >
+              <div
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/5"
+                style={done ? { color: COL[status], backgroundColor: `${COL[status]}18` } : { color: '#9A9890' }}
+              >
+                <Ic n={ic} size={20} />
+              </div>
+              <div className="flex-1">
+                <div className="font-medium">{t}</div>
+                {done && (
+                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-0.5 text-sm text-mut">
+                    {r[i][1]}
+                  </motion.p>
+                )}
+              </div>
+              {done ? (
+                <motion.span
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  className="rounded-full px-3 py-1 text-xs font-medium text-ink"
+                  style={{ background: COL[status] }}
+                >
+                  {LAB[status]}
+                </motion.span>
+              ) : (
+                <L.Loader2 size={18} className="animate-spin text-mut" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {n === 4 && (
+        <div className="mt-6 flex items-center justify-between text-sm text-mut">
+          <span>
+            <b className="text-tx">{passed} / 4</b> checks passed.
+          </span>
+          <button onClick={() => setRunId((x) => x + 1)} className="underline underline-offset-4 hover:text-tx">
+            Re-run tests
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* STEP 9: Calm Upgrade Studio */
+function S9({ s, set, catalog }) {
+  const partMap = catalog?.map || PM;
+  const sc = scoresOf(s, partMap);
+  const m = metrics(s, partMap);
+  const tog = (id) => {
+    sfx.snap(s.sound);
+    set({ fixes: s.fixes.includes(id) ? s.fixes.filter((x) => x !== id) : [...s.fixes, id] });
+  };
+  const weakIds = FIXES.filter((f) => evalTests(s.parts, s.fixes, s.chaos, partMap)[f.test][0] !== 'pass').map((f) => f.id);
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <HeaderText
+        t="Fix what broke"
+        sub="Toggle one-click upgrades and watch your score respond live."
+        right={
+          weakIds.length > 0 && (
+            <button
+              onClick={() => {
+                sfx.chime(s.sound);
+                set({ fixes: Array.from(new Set([...s.fixes, ...weakIds])) });
+              }}
+              className="text-xs font-medium text-acc underline underline-offset-4 hover:brightness-110"
+            >
+              Fix all weak spots
+            </button>
+          )
+        }
+      />
+
+      <div className={`${card} relative mb-7 grid gap-6 overflow-hidden p-6 sm:grid-cols-[170px_1fr]`}>
+        {sc.res === 100 && <SparkBurst triggerKey="res100" />}
+        <div className="flex flex-col items-center justify-center sm:border-r sm:border-white/[0.08] sm:pr-6">
+          <Ring v={sc.res} l="Resilience %" color={sc.res >= 75 ? '#10B981' : '#F59E0B'} />
+          <div className="tabular-nums mt-2 text-xs text-mut">{inr(m.cost)} total</div>
+        </div>
+        <div className="grid content-center gap-3.5">
+          <ScoreBar label="Innovation" value={sc.innovation} color="#F59E0B" />
+          <ScoreBar label="Feasibility" value={sc.feasibility} color="#D6D3CD" />
+          <ScoreBar label="Real-world fit" value={sc.fit} color="#10B981" />
+          <ScoreBar label="Cost efficiency" value={sc.cost} color="#E5A93B" />
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        {FIXES.map((f) => {
+          const on = s.fixes.includes(f.id);
+          return (
+            <motion.button
+              layout
+              key={f.id}
+              onClick={() => tog(f.id)}
+              className={`rounded-2xl border p-6 text-left transition ${
+                on ? 'border-emerald-400/55 bg-emerald-400/[0.07]' : 'border-white/[0.08] bg-surf/80 hover:border-acc/40'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium">{f.name}</span>
+                <span className={`tabular-nums text-xs font-medium ${on ? 'text-emerald-300' : 'text-acc'}`}>
+                  {on ? 'Added ✓' : `+ ${inr(f.cost)}`}
+                </span>
+              </div>
+              <p className="mt-1.5 text-sm text-mut">{f.desc}</p>
+            </motion.button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const Ring = ({ v, l, color = '#F59E0B' }) => (
+  <div className="text-center">
+    <div className="relative mx-auto h-24 w-24">
+      <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
+        <circle cx="40" cy="40" r="34" fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="6" />
+        <motion.circle
+          cx="40"
+          cy="40"
+          r="34"
+          fill="none"
+          stroke={color}
+          strokeWidth="6"
+          strokeLinecap="round"
+          initial={{ pathLength: 0 }}
+          animate={{ pathLength: v / 100 }}
+          transition={{ duration: 1, ease: 'easeOut' }}
+        />
+      </svg>
+      <div className="font-display tabular-nums absolute inset-0 grid place-items-center text-xl">{v}</div>
+    </div>
+    <div className="mt-2 text-xs text-mut">{l}</div>
+  </div>
+);
+
+/* STEP 10: Magazine-Grade Faculty Pitch Card */
+function S10({ s, set, present, setPresent, catalog }) {
+  const partMap = catalog?.map || PM;
+  const qtyMap = s.partQty || {};
+  const [copied, setCopied] = useState(false);
+  const m = metrics(s, partMap);
+  const sc = scoresOf(s, partMap);
+  const chaosInfo = checkChaos(s, s.chaos, partMap);
+  const v = verdictOf(sc, chaosInfo);
+  const actions = nextActions(s, sc);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(pitchCopy(s, sc, v, m.cost, m.level));
+      sfx.chime(s.sound);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard blocked
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      {!present && (
+        <div className="noprint mb-7 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="font-display text-3xl md:text-[42px]">Faculty pitch card</h1>
+            <p className="mt-1.5 text-sm text-mut">Click the title to rename. Ready to project or print as PDF.</p>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={handleCopy} className={`${btn} border border-white/15 bg-surf hover:border-acc/40`}>
+              {copied ? 'Copied!' : 'Copy pitch'}
+            </button>
+            <button onClick={() => window.print()} className={`${btn} sheen-btn bg-acc text-ink`}>
+              Print / PDF
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div id="pitch" className={`${card} relative space-y-8 overflow-hidden rounded-3xl p-7 md:p-10`}>
+        <SparkBurst triggerKey="pitch" />
+
+        <div className="noprint relative -mx-7 -mt-7 h-36 overflow-hidden md:-mx-10 md:-mt-10">
+          <img
+            src={GROUP_IMG[DOMAINS.find((d) => d.name === s.domain)?.group] || '/images/hero-lab.jpg'}
+            alt={s.domain || 'Project banner'}
+            className="h-full w-full object-cover opacity-80"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#16161A] via-[#16161A]/50 to-transparent" />
+          <img
+            src="/images/mentor-orb.jpg"
+            alt="IDEA Lab badge"
+            className="animate-float-slow absolute bottom-4 right-8 h-12 w-12 rounded-full border border-acc/40 object-cover shadow-[0_0_24px_rgba(245,158,11,0.35)]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-6">
+          <div className="flex-1">
+            <div className="text-xs uppercase tracking-[0.14em] text-acc">{s.domain}</div>
+            <input
+              value={s.title}
+              onChange={(e) => set({ title: e.target.value })}
+              placeholder={s.sub || 'Name your project...'}
+              className="font-display mt-1.5 w-full bg-transparent text-3xl outline-none placeholder:text-tx/80 md:text-4xl"
+            />
+            <p className="mt-2 text-sm text-mut">{s.pain}</p>
+          </div>
+          <input
+            value={s.team}
+            onChange={(e) => set({ team: e.target.value })}
+            placeholder="Team name"
+            className="w-40 rounded-lg border border-white/10 bg-ink/40 px-3 py-1.5 text-sm outline-none focus:border-acc/50"
+          />
+        </div>
+
+        <p className="text-[15px] leading-relaxed text-tx/90">{s.idea}</p>
+
+        {s.snapshot3d && (
+          <div className="overflow-hidden rounded-2xl border border-white/[0.1] bg-[#101014]">
+            <img src={s.snapshot3d} alt="3D prototype snapshot" className="max-h-72 w-full object-contain" />
+          </div>
+        )}
+
+        {/* Glowing hardware flow */}
+        <div className="flex items-center gap-2.5 overflow-x-auto py-1">
+          {s.parts.filter((id) => partMap[id]).map((id, i, arr) => (
+            <div key={id} className="flex items-center gap-2.5">
+              <motion.div
+                animate={{ boxShadow: ['0 0 0 0 rgba(245,158,11,.4)', '0 0 0 7px rgba(245,158,11,0)'] }}
+                transition={{ repeat: Infinity, duration: 1.9, delay: i * 0.25 }}
+                className="whitespace-nowrap rounded-xl border border-acc/40 bg-acc/[0.06] px-3.5 py-2 text-xs font-medium"
+              >
+                {partMap[id].name}
+                {(qtyMap[id] || 1) > 1 ? ` ×${qtyMap[id]}` : ''}
+              </motion.div>
+              {i < arr.length - 1 && <span className="h-px w-5 bg-acc/60" />}
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
+          <Ring v={sc.innovation} l="Innovation" color="#F59E0B" />
+          <Ring v={sc.feasibility} l="Feasibility" color="#D6D3CD" />
+          <Ring v={sc.fit} l="Real-world fit" color="#10B981" />
+          <Ring v={sc.cost} l="Cost efficiency" color="#E5A93B" />
+        </div>
+
+        <div className="grid gap-6 border-t border-white/[0.08] pt-6 text-sm sm:grid-cols-2">
+          <div>
+            <div className="mb-2.5 text-xs uppercase tracking-wider text-mut">Estimated Cost · {inr(m.cost)}</div>
+            <div className="space-y-1.5 text-tx/80">
+              {s.parts.filter((id) => partMap[id]).map((id) => {
+                const q = Math.max(1, Number(qtyMap[id]) || 1);
+                const p = partMap[id];
+                return (
+                  <div key={id} className="flex justify-between">
+                    <span>
+                      {p.name}
+                      {q > 1 ? ` ×${q}` : ''}
+                    </span>
+                    <span className="tabular-nums text-mut">{p.cost ? inr(p.cost * q) : 'Free'}</span>
+                  </div>
+                );
+              })}
+              {s.fixes.filter((id) => FM[id]).map((id) => (
+                <div key={id} className="flex justify-between text-emerald-300">
+                  <span>+ {FM[id].name}</span>
+                  <span className="tabular-nums">{inr(FM[id].cost)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="mb-2.5 text-xs uppercase tracking-wider text-mut">Next steps</div>
+            <ul className="space-y-2 text-tx/80">
+              {actions.map((a, idx) => (
+                <li key={idx} className="flex gap-2">
+                  <span className="text-acc">{idx + 1}.</span>
+                  <span>{a}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border p-6" style={{ borderColor: v[2], backgroundColor: `${v[2]}12` }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-display text-2xl" style={{ color: v[2] }}>
+              {v[0]}
+            </div>
+            {chaosInfo.active && CM[s.chaos] && (
+              <span className="rounded-full border border-white/15 px-2.5 py-0.5 text-[11px]">
+                {CM[s.chaos].short}: {chaosInfo.ok ? 'Passed' : 'Failed'}
+              </span>
+            )}
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-tx/85">{summary(s, sc, v, m.cost)}</p>
+        </div>
+      </div>
+
+      {!present && (
+        <div className="noprint mt-8 text-center">
+          <button
+            onClick={() => {
+              let storageKey = KEY;
+              try {
+                const u = JSON.parse(localStorage.getItem(AUTH_KEY));
+                if (u?.email) storageKey = `${KEY}-${u.email.toLowerCase()}`;
+              } catch {
+                // ignore
+              }
+              localStorage.removeItem(storageKey);
+              location.reload();
+            }}
+            className="text-xs text-mut underline underline-offset-4 hover:text-tx"
+          >
+            Start a new project
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
