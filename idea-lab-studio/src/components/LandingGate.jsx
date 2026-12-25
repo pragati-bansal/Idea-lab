@@ -1,31 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { ArrowUpRight, AlertCircle, Box, IndianRupee, ShieldCheck, Lightbulb } from 'lucide-react';
+import { decodeAndValidateGoogleJwt } from '../utils/security';
 
 const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
-
-function decodeGoogleJwt(token) {
-  try {
-    const base64Url = token.split('.')[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const json = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    const p = JSON.parse(json);
-    if (!p.email) return null;
-    return {
-      sub: p.sub || p.email,
-      email: p.email,
-      name: p.name || p.given_name || p.email.split('@')[0],
-      picture: p.picture || '',
-    };
-  } catch {
-    return null;
-  }
-}
 
 const SPECS = [
   { n: '01', label: '3D Prototype Studio', icon: Box, meta: 'Orbit · Explode · Pick & Drop' },
@@ -86,7 +64,7 @@ export default function LandingGate({ onSuccess }) {
         g.initialize({
           client_id: CLIENT_ID,
           callback: (resp) => {
-            const profile = resp?.credential ? decodeGoogleJwt(resp.credential) : null;
+            const profile = resp?.credential ? decodeAndValidateGoogleJwt(resp.credential, CLIENT_ID) : null;
             if (!profile) {
               setError('Google returned an unreadable login token. Please try again.');
               return;
@@ -96,7 +74,7 @@ export default function LandingGate({ onSuccess }) {
           auto_select: false,
           cancel_on_tap_outside: true,
         });
-        btnRef.current.innerHTML = '';
+        btnRef.current.replaceChildren();
         g.renderButton(btnRef.current, {
           theme: 'outline',
           size: 'large',

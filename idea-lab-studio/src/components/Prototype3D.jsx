@@ -476,7 +476,7 @@ export default function Prototype3D({ s, set, catalog }) {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      el.innerHTML = '';
+      el.replaceChildren();
       el.appendChild(renderer.domElement);
 
       const onContextLost = (e) => {

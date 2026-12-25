@@ -11,18 +11,20 @@ const LOCAL_DB_KEY = 'idea-lab-classroom-local-v1';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function randomCode(len = 6) {
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
   let out = '';
   for (let i = 0; i < len; i++) {
-    out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    out += CODE_CHARS[bytes[i] % CODE_CHARS.length];
   }
   return out;
 }
 
 export function randomToken() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID() + '-' + randomCode(8);
-  }
-  return Date.now().toString(36) + '-' + randomCode(16);
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex;
 }
 
 // ---------- LocalStorage Session Persistence ----------
@@ -81,14 +83,8 @@ async function rpc(name, params = {}) {
     body: JSON.stringify(params),
   });
   if (!res.ok) {
-    let msg = `Supabase HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      msg = body?.message || body?.hint || msg;
-    } catch {
-      // ignore
-    }
-    return { error: msg };
+    // Return generic error to client in production; avoid exposing internal database details
+    return { error: res.status === 429 ? 'Too many requests. Please wait a moment.' : 'Unable to reach classroom server. Please try again.' };
   }
   return res.json();
 }
@@ -361,6 +357,17 @@ export async function saveGroupWorkspace(sessionToken, currentStep, workspaceSta
   group.updated_at = new Date().toISOString();
   writeLocalDb(db);
   return { ok: true, updated_at: group.updated_at };
+}
+
+export async function leaveGroup(sessionToken) {
+  if (!sessionToken) return { ok: true };
+  if (HAS_SUPABASE) {
+    return rpc('leave_group', { p_session_token: sessionToken });
+  }
+  const db = readLocalDb();
+  db.members = db.members.filter((m) => m.session_token !== sessionToken);
+  writeLocalDb(db);
+  return { ok: true };
 }
 
 export async function getTeacherDashboard(teacherToken) {

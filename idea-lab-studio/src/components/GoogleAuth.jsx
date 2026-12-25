@@ -1,34 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, LogOut, AlertCircle, User } from 'lucide-react';
+import { decodeAndValidateGoogleJwt, safeUrl } from '../utils/security';
 
 const CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 export const HAS_GOOGLE_AUTH = Boolean(CLIENT_ID);
-
-// Decodes the payload of Google's signed ID token JWT for client-side display.
-// Note: For backend/database access control, always verify the raw credential JWT on a server.
-function decodeGoogleJwt(token) {
-  try {
-    const base64Url = token.split('.')[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const json = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    const p = JSON.parse(json);
-    if (!p.email) return null;
-    return {
-      sub: p.sub || p.email,
-      email: p.email,
-      name: p.name || p.given_name || p.email.split('@')[0],
-      picture: p.picture || '',
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function GoogleSignInModal({ open, onClose, onSuccess }) {
   const btnRef = useRef(null);
@@ -57,7 +33,7 @@ export function GoogleSignInModal({ open, onClose, onSuccess }) {
         g.initialize({
           client_id: CLIENT_ID,
           callback: (resp) => {
-            const profile = resp?.credential ? decodeGoogleJwt(resp.credential) : null;
+            const profile = resp?.credential ? decodeAndValidateGoogleJwt(resp.credential, CLIENT_ID) : null;
             if (!profile) {
               setError('Google sign-in returned an unreadable token. Please try again.');
               return;
@@ -68,7 +44,7 @@ export function GoogleSignInModal({ open, onClose, onSuccess }) {
           auto_select: false,
           cancel_on_tap_outside: true,
         });
-        btnRef.current.innerHTML = '';
+        btnRef.current.replaceChildren();
         g.renderButton(btnRef.current, {
           theme: 'filled_black',
           size: 'large',
@@ -186,6 +162,8 @@ export function AccountButton({ user, onOpenSignIn, onSignOut }) {
     );
   }
 
+  const avatarUrl = safeUrl(user.picture, { requireHttps: true });
+
   return (
     <div className="relative">
       <button
@@ -193,9 +171,9 @@ export function AccountButton({ user, onOpenSignIn, onSignOut }) {
         className="flex items-center gap-2 rounded-full border border-white/15 bg-surf/80 py-1 pl-1 pr-2.5 text-xs transition hover:border-acc/50"
         title={user.email}
       >
-        {user.picture ? (
+        {avatarUrl ? (
           <img
-            src={user.picture}
+            src={avatarUrl}
             alt={user.name}
             referrerPolicy="no-referrer"
             className="h-6 w-6 rounded-full object-cover"
@@ -217,9 +195,9 @@ export function AccountButton({ user, onOpenSignIn, onSignOut }) {
             className="absolute right-0 top-10 z-40 w-60 rounded-2xl border border-white/[0.12] bg-[#141418] p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
           >
             <div className="mb-3 flex items-center gap-2.5 border-b border-white/[0.08] pb-3">
-              {user.picture ? (
+              {avatarUrl ? (
                 <img
-                  src={user.picture}
+                  src={avatarUrl}
                   alt={user.name}
                   referrerPolicy="no-referrer"
                   className="h-9 w-9 rounded-full object-cover"

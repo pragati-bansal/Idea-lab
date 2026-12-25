@@ -50,7 +50,9 @@ import {
   saveSession,
   getMyGroup,
   saveGroupWorkspace,
+  leaveGroup,
 } from './services/classroomService';
+import { isSessionExpired } from './utils/security';
 
 const KEY = 'idea-lab-studio-v1';
 const AUTH_KEY = 'idea-lab-studio-auth';
@@ -161,7 +163,11 @@ export default function App() {
   const [authUser, setAuthUser] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(AUTH_KEY));
-      return saved?.email ? saved : null;
+      if (!saved?.email || isSessionExpired(saved)) {
+        localStorage.removeItem(AUTH_KEY);
+        return null;
+      }
+      return saved;
     } catch {
       return null;
     }
@@ -211,6 +217,9 @@ export default function App() {
   const leaveClassroom = () => {
     sfx.click(s.sound);
     clearTimeout(saveTimerRef.current);
+    if (session?.role === 'student' && session.sessionToken) {
+      leaveGroup(session.sessionToken).catch(() => {});
+    }
     applySession(null);
   };
 

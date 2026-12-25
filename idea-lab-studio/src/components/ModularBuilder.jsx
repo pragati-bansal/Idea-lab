@@ -21,6 +21,7 @@ import {
 import { CATS, KITS, ROLES, ROLE_TO_CAT } from '../data';
 import { generateParts } from '../services/aiMentor';
 import { sfx } from '../utils/sound';
+import { sanitizeImportPayload } from '../utils/security';
 import { SpotlightHandlers } from './Effects';
 
 const inr = (v) => '₹' + v.toLocaleString('en-IN');
@@ -320,22 +321,35 @@ export default function ModularBuilder({ s, set, catalog }) {
   const importJson = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isJsonName = file.name.toLowerCase().endsWith('.json');
+    const isJsonMime = !file.type || file.type === 'application/json' || file.type === 'text/json';
+    if (!isJsonName || !isJsonMime) {
+      setImportMsg('Only .json build files are allowed.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 256 * 1024) {
+      setImportMsg('File too large (max 256 KB).');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const data = JSON.parse(String(reader.result));
-        if (!Array.isArray(data.parts) && !Array.isArray(data.customParts)) {
-          setImportMsg('Invalid JSON build format.');
+        const raw = JSON.parse(String(reader.result));
+        const clean = sanitizeImportPayload(raw);
+        if (clean.error) {
+          setImportMsg(clean.error);
           return;
         }
         set({
-          customParts: Array.isArray(data.customParts) ? data.customParts : customParts,
-          parts: Array.isArray(data.parts) ? data.parts : s.parts,
-          partQty: data.partQty && typeof data.partQty === 'object' ? data.partQty : qtyMap,
-          catalogEdits: data.catalogEdits && typeof data.catalogEdits === 'object' ? data.catalogEdits : catalogEdits,
+          customParts: clean.customParts ?? customParts,
+          parts: clean.parts ?? s.parts,
+          partQty: clean.partQty ?? qtyMap,
+          catalogEdits: clean.catalogEdits ?? catalogEdits,
         });
         sfx.chime(s.sound);
-        setImportMsg(`Imported "${data.project || file.name}"!`);
+        setImportMsg(`Imported "${clean.project || 'build'}"!`);
         setTimeout(() => setImportMsg(''), 3000);
       } catch {
         setImportMsg('Could not parse JSON file.');

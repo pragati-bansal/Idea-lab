@@ -45,7 +45,7 @@ export function ComplexityDots({ level }) {
 }
 
 export function AiBadge({ source, compact = false }) {
-  const isGemini = source ? source === 'gemini' : HAS_GEMINI_KEY;
+  const isGemini = source === 'gemini' || HAS_GEMINI_KEY;
   return (
     <span
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium ${
@@ -53,14 +53,10 @@ export function AiBadge({ source, compact = false }) {
           ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
           : 'border-amber-400/25 bg-amber-400/10 text-amber-300'
       }`}
-      title={
-        isGemini
-          ? 'Connected to Google Gemini API via VITE_GEMINI_API_KEY'
-          : 'No Gemini API key detected. Add VITE_GEMINI_API_KEY in .env and restart npm run dev.'
-      }
+      title="AI requests are routed securely through the server-side /api/ai proxy."
     >
       {isGemini ? <Sparkles size={11} /> : <Cpu size={11} />}
-      {compact ? (isGemini ? 'Gemini' : 'No API Key') : isGemini ? 'Gemini Live' : 'Gemini Key Missing'}
+      {compact ? 'AI Proxy' : 'Secure AI Proxy'}
     </span>
   );
 }

@@ -56,7 +56,9 @@ class ErrorBoundary extends React.Component {
                 marginBottom: '18px',
               }}
             >
-              {String(this.state.error?.message || this.state.error)}
+              {import.meta.env.PROD
+                ? 'An unexpected error occurred. Please reload the page.'
+                : String(this.state.error?.message || this.state.error)}
             </pre>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <button
