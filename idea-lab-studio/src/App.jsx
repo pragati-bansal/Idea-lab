@@ -42,7 +42,15 @@ import {
 import Prototype3D from './components/Prototype3D';
 import ModularBuilder from './components/ModularBuilder';
 import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
-import LandingGate from './components/LandingGate';
+import RoleGate from './components/RoleGate';
+import StudentJoin from './components/StudentJoin';
+import TeacherPortal from './components/TeacherPortal';
+import {
+  loadSession,
+  saveSession,
+  getMyGroup,
+  saveGroupWorkspace,
+} from './services/classroomService';
 
 const KEY = 'idea-lab-studio-v1';
 const AUTH_KEY = 'idea-lab-studio-auth';
@@ -137,6 +145,19 @@ const HeaderText = ({ t, sub, center = false, right }) => (
 );
 
 export default function App() {
+  const [session, setSession] = useState(() => loadSession());
+  const [route, setRoute] = useState(() => {
+    const h = window.location.hash || '#/';
+    if (h.startsWith('#/teacher')) return 'teacher';
+    if (h.startsWith('#/student')) return 'student';
+    return 'home';
+  });
+  const [syncStatus, setSyncStatus] = useState(''); // '' | 'saving' | 'saved' | 'error'
+  const [securityToast, setSecurityToast] = useState('');
+  const [chaosToast, setChaosToast] = useState('');
+  const saveTimerRef = useRef(null);
+  const lastRemoteChaosRef = useRef(null);
+
   const [authUser, setAuthUser] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(AUTH_KEY));
@@ -167,6 +188,154 @@ export default function App() {
   );
 
   const set = (p) => setS((o) => ({ ...o, ...p }));
+
+  // Update active session & hash cleanly
+  const applySession = (next) => {
+    setSession(next);
+    saveSession(next);
+    if (!next) {
+      window.location.hash = '#/';
+      setRoute('home');
+    } else if (next.role === 'teacher') {
+      window.location.hash = '#/teacher';
+      setRoute('teacher');
+    } else if (next.role === 'student') {
+      window.location.hash = `#/team/${next.group?.id || ''}`;
+      setRoute('workspace');
+    } else if (next.role === 'solo') {
+      window.location.hash = '#/solo';
+      setRoute('workspace');
+    }
+  };
+
+  const leaveClassroom = () => {
+    sfx.click(s.sound);
+    clearTimeout(saveTimerRef.current);
+    applySession(null);
+  };
+
+  // Strict URL Tampering Protection: students cannot open #/teacher or another group's ID
+  useEffect(() => {
+    const checkHashAndQuery = () => {
+      const h = window.location.hash || '#/';
+      const params = new URLSearchParams(window.location.search);
+      const qGroup = params.get('group');
+
+      if (session?.role === 'student' && session.group?.id) {
+        const expected = `#/team/${session.group.id}`;
+        const tamperedGroup =
+          (h.startsWith('#/team/') && h !== expected) ||
+          (qGroup && qGroup !== session.group.id);
+        const tamperedTeacher = h.startsWith('#/teacher');
+
+        if (tamperedGroup || tamperedTeacher) {
+          setSecurityToast('Access blocked — you can only view your own team workspace.');
+          setTimeout(() => setSecurityToast(''), 4000);
+          if (qGroup) {
+            params.delete('group');
+            const qs = params.toString();
+            window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + expected);
+          } else {
+            window.location.hash = expected;
+          }
+        }
+        return;
+      }
+
+      if (session?.role === 'teacher' && h !== '#/teacher') {
+        window.location.hash = '#/teacher';
+        setRoute('teacher');
+        return;
+      }
+
+      if (!session) {
+        if (h.startsWith('#/teacher')) setRoute('teacher');
+        else if (h.startsWith('#/student')) setRoute('student');
+        else setRoute('home');
+      }
+    };
+
+    checkHashAndQuery();
+    window.addEventListener('hashchange', checkHashAndQuery);
+    return () => window.removeEventListener('hashchange', checkHashAndQuery);
+  }, [session]);
+
+  // Hydrate student workspace on refresh / join
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (session?.role !== 'student' || !session.sessionToken) {
+      hydratedRef.current = false;
+      return;
+    }
+    const ws = session.group?.workspace_state;
+    if (!hydratedRef.current && ws && typeof ws === 'object' && Object.keys(ws).length > 0) {
+      hydratedRef.current = true;
+      setS((prev) => ({
+        ...init,
+        ...prev,
+        ...ws,
+        team: ws.team || session.group?.name || '',
+        chaos: session.room?.active_constraint || ws.chaos || null,
+      }));
+    } else if (!hydratedRef.current) {
+      hydratedRef.current = true;
+      setS((prev) => ({
+        ...init,
+        sound: prev.sound,
+        team: session.group?.name || '',
+        chaos: session.room?.active_constraint || null,
+      }));
+    }
+    lastRemoteChaosRef.current = session.room?.active_constraint || null;
+  }, [session?.role, session?.sessionToken, session?.group?.id]);
+
+  // Poll student room for live teacher Chaos Mode broadcasts
+  useEffect(() => {
+    if (session?.role !== 'student' || !session.sessionToken) return;
+    let active = true;
+
+    const poll = async () => {
+      const res = await getMyGroup(session.sessionToken);
+      if (!active || res?.error || !res.room) return;
+      const incomingChaos = res.room.active_constraint || null;
+      if (incomingChaos !== lastRemoteChaosRef.current) {
+        lastRemoteChaosRef.current = incomingChaos;
+        setS((prev) => ({ ...prev, chaos: incomingChaos }));
+        if (incomingChaos && CM[incomingChaos]) {
+          sfx.warn(s.sound);
+          setChaosToast(`Teacher triggered: ${CM[incomingChaos].name}`);
+        } else {
+          setChaosToast('Teacher cleared the active constraint.');
+        }
+        setTimeout(() => setChaosToast(''), 4500);
+      }
+      // Keep member list fresh inside session
+      if (res.group?.members && res.group.members.length !== session.group?.members?.length) {
+        const updated = { ...session, room: res.room, group: { ...session.group, members: res.group.members } };
+        setSession(updated);
+        saveSession(updated);
+      }
+    };
+
+    const interval = setInterval(poll, 4000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [session?.role, session?.sessionToken, s.sound]);
+
+  // Auto-save student group workspace to Supabase / Local Adapter (debounced)
+  useEffect(() => {
+    if (session?.role !== 'student' || !session.sessionToken || !hydratedRef.current) return;
+    clearTimeout(saveTimerRef.current);
+    setSyncStatus('saving');
+    saveTimerRef.current = setTimeout(async () => {
+      const { snapshot3d: _skip, ...persistable } = s;
+      const res = await saveGroupWorkspace(session.sessionToken, s.step, persistable);
+      setSyncStatus(res?.error ? 'error' : 'saved');
+    }, 900);
+    return () => clearTimeout(saveTimerRef.current);
+  }, [s, session?.role, session?.sessionToken]);
 
   useEffect(() => {
     try {
@@ -288,8 +457,45 @@ export default function App() {
 
   return (
     <AnimatePresence mode="wait">
-      {!authUser ? (
-        <LandingGate key="gate" onSuccess={handleSignInSuccess} />
+      {!session && route === 'teacher' ? (
+        <TeacherPortal
+          key="teacher-create"
+          session={null}
+          onBack={() => { window.location.hash = '#/'; setRoute('home'); }}
+          onCreated={(sess) => applySession(sess)}
+          onLogout={leaveClassroom}
+        />
+      ) : !session && route === 'student' ? (
+        <StudentJoin
+          key="student-join"
+          defaultName={authUser?.name || ''}
+          onBack={() => { window.location.hash = '#/'; setRoute('home'); }}
+          onJoined={(res) => {
+            hydratedRef.current = false;
+            applySession({
+              role: 'student',
+              sessionToken: res.sessionToken,
+              room: res.room,
+              group: res.group,
+              member: res.member,
+            });
+          }}
+        />
+      ) : !session ? (
+        <RoleGate
+          key="role-gate"
+          onPickTeacher={() => { window.location.hash = '#/teacher'; setRoute('teacher'); }}
+          onPickStudent={() => { window.location.hash = '#/student'; setRoute('student'); }}
+          onSoloPreview={() => applySession({ role: 'solo' })}
+        />
+      ) : session.role === 'teacher' ? (
+        <TeacherPortal
+          key="teacher-dash"
+          session={session}
+          onBack={leaveClassroom}
+          onCreated={(sess) => applySession(sess)}
+          onLogout={leaveClassroom}
+        />
       ) : (
         <motion.div
           key="studio"
@@ -300,6 +506,20 @@ export default function App() {
           className="relative min-h-screen"
         >
           <AmbientBackdrop />
+
+          {/* Security / Tamper & Live Chaos Toasts */}
+          <AnimatePresence>
+            {(securityToast || chaosToast) && (
+              <motion.div
+                initial={{ opacity: 0, y: -16 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -16 }}
+                className="noprint fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-amber-400/50 bg-[#16161A]/95 px-5 py-2.5 text-xs font-medium text-amber-200 shadow-2xl backdrop-blur-xl"
+              >
+                {securityToast || chaosToast}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
       {/* Minimal, spacious top bar */}
       {!present && (
@@ -312,10 +532,23 @@ export default function App() {
               <span className="font-display text-[17px] tracking-tight">IDEA Lab</span>
             </button>
 
-            {/* Sleek dot stepper — zero cramped labels */}
+            {/* Sleek dot stepper + optional Classroom Group Badge */}
             <div className="flex flex-1 flex-col items-center gap-1.5">
-              <div className="text-[11px] font-medium tracking-wide text-mut">
-                <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium tracking-wide text-mut">
+                {session?.role === 'student' && session.room?.code && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-mono text-amber-300">
+                    {session.room.code} · {session.group?.name}
+                    {session.group?.join_pin && <span className="opacity-70">({session.group.join_pin})</span>}
+                  </span>
+                )}
+                <span>
+                  <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
+                </span>
+                {session?.role === 'student' && syncStatus && (
+                  <span className={`hidden text-[10px] sm:inline ${syncStatus === 'error' ? 'text-red-300' : syncStatus === 'saving' ? 'text-mut' : 'text-emerald-300'}`}>
+                    {syncStatus === 'saving' ? 'Saving…' : syncStatus === 'error' ? 'Sync error' : 'Saved to Team ✓'}
+                  </span>
+                )}
               </div>
               <div className="flex w-full max-w-[260px] items-center gap-1.5">
                 {STEPS.map((n, i) => {
@@ -446,6 +679,13 @@ export default function App() {
                         Reset
                       </button>
                     </div>
+
+                    <button
+                      onClick={leaveClassroom}
+                      className="mt-2.5 w-full rounded-full border border-white/10 py-1.5 text-[11px] text-mut transition hover:border-amber-400/40 hover:text-tx"
+                    >
+                      {session?.role === 'student' ? 'Leave Team / Switch Room' : 'Back to Role Selection'}
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>
