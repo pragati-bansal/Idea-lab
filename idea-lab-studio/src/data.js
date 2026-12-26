@@ -54,6 +54,199 @@ export const FIXES=[
 export const FM=Object.fromEntries(FIXES.map(f=>[f.id,f]));
 export const TESTS=[['No internet or weak signal','WifiOff'],['Six-hour power cut','ZapOff'],['Heavy rain and dust','CloudRain'],['Low digital literacy','Languages']];
 export const PAIN={Time:'Hours lost every week to a problem nobody can predict',Safety:'Real risk to personal safety with no early warning',Trust:'No visible accountability, so people stop reporting problems',Cost:'A hidden recurring cost that hits low-income households hardest',Access:'Existing tools leave out people with low digital literacy'};
+export const DESIGN_REQS={
+Time:{
+need:'Needs instant, real-time detection without waiting',
+why:'Why this matters for your build: automated readings and fast alerts save hours instead of forcing users to keep checking manually.',
+short:'Fast alerts',
+examples:['Auto-ping on WhatsApp/SMS the moment a threshold crosses instead of manual daily checks.','Simple countdown/LED indicator so users know exact wait time immediately.'],
+partIds:['us','soil','esp','cloud','app','gsm','ai'],
+partKeywords:['distance','moisture','live','alert','real time','detect','auto','fast','sms','timer','speed','track','scan','instant'],
+ideaKeywords:['real-time','realtime','instant','auto','automatic','alert','early','minute','fast','quick','delay','schedule','track','notify','sms','live','timer','predict','no wait','wait'],
+chips:['IoT Sensors','Automation'],
+fixIds:['offline'],
+},
+Safety:{
+need:'Needs instant alert before danger',
+why:'Why this matters for your build: passive logs do not prevent harm — your prototype must warn or protect users before a crisis hits.',
+short:'Early warning',
+examples:['Buzzer + SMS alert instead of only a silent phone notification.','Red flashing beacon or auto shut-off before danger reaches the user.'],
+partIds:['us','gas','cam','gps','gsm','box'],
+partKeywords:['alert','warn','danger','gas','smoke','safety','alarm','buzzer','siren','location','gps','sms','sealed','rain','protect','panic','sos','fire','flood','heat','helmet'],
+ideaKeywords:['alert','warn','warning','alarm','buzzer','siren','sms','emergency','panic','safe','safety','danger','prevent','detect','before','guard','sos','location','gps','protect','hazard','early','monitor','sealed'],
+chips:['IoT Sensors','AI Computer Vision'],
+fixIds:['weather'],
+},
+Trust:{
+need:'Needs visible proof and live accountability',
+why:'Why this matters for your build: people stop reporting when complaints vanish silently — include logs, timestamps, photos, or public status.',
+short:'Proof & logs',
+examples:['Timestamped photo/status log that stays visible until the issue is actually fixed.','Ticket ID + live completion meter shared with residents or faculty.'],
+partIds:['cam','cloud','gps','app','ai'],
+partKeywords:['image','photo','camera','live','dashboard','location','gps','log','record','proof','track','verify','status','report','data','history','audit'],
+ideaKeywords:['log','proof','photo','image','camera','track','dashboard','status','verify','verified','transparent','accountab','record','receipt','confirm','timestamp','history','report','public','visible','live','evidence','update'],
+chips:['AI Computer Vision','Community Incentives'],
+fixIds:[],
+},
+Cost:{
+need:'Needs a low-cost build (₹500 or less per core part)',
+why:'Why this matters for your build: if your solution costs more than the loss it prevents, households and campuses stop using it quickly.',
+short:'Budget-friendly',
+examples:['Use an ESP32 (₹500) + shared community node instead of a ₹5,500 Raspberry Pi per home.','Zero recurring SIM/cloud fee by running local solar power + periodic batch sync.'],
+partIds:[],
+maxCost:500,
+partKeywords:['free','low cost','low-cost','cheap','afford','solar','budget','reuse','recycle'],
+ideaKeywords:['cheap','low-cost','low cost','afford','frugal','budget','free','₹','rs ','rupee','under ','solar','no subscription','save money','reuse','recycl','open source','shared','rent','community','zero cost'],
+chips:['Solar Power','Community Incentives'],
+fixIds:['solar'],
+},
+Access:{
+need:'Needs zero-jargon, local-language or no-app access',
+why:'Why this matters for your build: English-only smartphone apps silently lock out elders, first-time users, and low-signal areas.',
+short:'Easy access',
+examples:['Single push-button + spoken Hindi/regional audio instead of English OTP login screens.','Missed-call / SMS alert flow so basic keypad phones work with zero internet.'],
+partIds:['gsm','uno','esp'],
+partKeywords:['without internet','sms','voice','audio','speaker','buzzer','led','button','hindi','regional','local','offline','simple','access','keypad','display','missed call','ivr'],
+ideaKeywords:['voice','audio','speak','spoken','hindi','regional','local language','sms','button','buzzer','led','offline','no app','without app','without internet','icon','simple','elder','grandparent','illiterate','whatsapp','missed call','ivr','toll-free','picture','visual','one-tap','call'],
+chips:['Community Incentives','IoT Sensors'],
+fixIds:['voice','offline'],
+},
+};
+export function empathyReqs(picks=[],priorityTag=null){
+if(!Array.isArray(picks)||!picks.length)return[];
+const counts={};
+const order=[];
+picks.forEach(tag=>{
+if(!DESIGN_REQS[tag])return;
+if(!counts[tag])order.push(tag);
+counts[tag]=(counts[tag]||0)+1;
+});
+const ranked=order.sort((a,b)=>counts[b]-counts[a]);
+const hasChosen=priorityTag&&ranked.includes(priorityTag);
+return ranked.map((tag,idx)=>({tag,count:counts[tag],isCore:hasChosen?tag===priorityTag:idx===0,...DESIGN_REQS[tag]}));
+}
+export function buildUserPersona(domain='',sub='',group='Infrastructure',picks=[],priorityTag=null,chaosId=null){
+const reqs=empathyReqs(picks,priorityTag);
+const primary=reqs.find(r=>r.isCore)||reqs[0];
+const domainLabel=domain||'local';
+const roleByGroup={
+Infrastructure:`${domainLabel} commuters, campus students & frontline staff`,
+Sustainability:`Households, hostel residents & ${domainLabel.toLowerCase()} workers`,
+'Health & Safety':`Citizens, elders & late-hour travellers facing ${sub||'this risk'}`,
+'Tech & Education':`Students & first-time digital users dealing with ${sub||'this gap'}`,
+};
+const constraintMap={
+Time:'Strict time windows — cannot wait for slow manual follow-ups',
+Safety:'High-risk moments where delayed warnings cause real harm',
+Trust:'Past complaints went unanswered, creating low trust in portals',
+Cost:'Tight ₹ budget — recurring fees kill adoption after week two',
+Access:'Low digital literacy, non-English preference, or weak signal',
+};
+const chaosConstraint={
+budget30:'Emergency ₹3,500 budget cap (live twist)',
+offline:'No stable internet / tower outage (live twist)',
+monsoon:'Heavy rain & dust exposure (live twist)',
+powerout:'6-hour grid power cuts (live twist)',
+noenglish:'Zero-English user mandate (live twist)',
+};
+const successMap={
+Time:`Cutting wasted waiting time on "${sub||'this issue'}" with fast, automated updates.`,
+Safety:`Warning users early enough to prevent harm during "${sub||'this issue'}".`,
+Trust:`Giving users visible proof that "${sub||'this issue'}" actually gets resolved.`,
+Cost:`Delivering real value on "${sub||'this issue'}" without extra recurring ₹ costs.`,
+Access:`Making "${sub||'this issue'}" usable on day one with zero jargon or English menus.`,
+};
+return{
+role:roleByGroup[group]||`${domainLabel} users affected by ${sub||'this issue'}`,
+constraint:(chaosId&&chaosConstraint[chaosId])||(primary&&constraintMap[primary.tag])||'Unreliable connectivity and tight ground-level resources',
+success:(primary&&successMap[primary.tag])||`Solving "${sub||'this issue'}" reliably in everyday Indian conditions.`,
+primaryTag:primary?.tag||null,
+};
+}
+export function generateHmw(domain='',sub='',picks=[],priorityTag=null,chaosId=null){
+const reqs=empathyReqs(picks,priorityTag);
+const primary=reqs.find(r=>r.isCore)||reqs[0];
+const topic=sub||domain||'this problem';
+const phraseMap={
+Time:'instant, no-wait updates',
+Safety:'early safety alerts',
+Trust:'visible proof',
+Cost:'low-cost relief',
+Access:'zero-jargon access',
+};
+const extras=reqs.filter(r=>r.tag!==primary?.tag).slice(0,2).map(r=>phraseMap[r.tag]).filter(Boolean);
+const coreText=primary?phraseMap[primary.tag]:'reliable, practical help';
+const combined=extras.length?`${coreText} with ${extras.join(' & ')}`:coreText;
+const tailMap={
+offline:' — even without stable internet',
+powerout:' — even during a 6-hour power cut',
+monsoon:' — even in heavy monsoon rain',
+budget30:' — under a ₹3,500 budget',
+noenglish:' — without requiring English',
+};
+const defaultTail=reqs.some(r=>r.tag==='Access')?' — even without stable internet or English menus':' — in real Indian field conditions';
+const tail=(chaosId&&tailMap[chaosId])||defaultTail;
+return `How might we give people facing "${topic}" ${combined}${tail}?`;
+}
+export function matchPartToReqs(part,picks=[]){
+if(!part||!Array.isArray(picks)||!picks.length)return[];
+const reqs=empathyReqs(picks);
+const text=`${part.name||''} ${part.desc||''} ${part.io||''} ${part.role||''}`.toLowerCase();
+return reqs.filter(req=>{
+if(typeof req.maxCost==='number')return Number(part.cost||0)<=req.maxCost;
+if(req.partIds?.includes(part.id))return true;
+return (req.partKeywords||[]).some(kw=>text.includes(kw));
+});
+}
+export function checkIdeaEmpathy(idea='',chips=[],picks=[],priorityTag=null){
+const reqs=empathyReqs(picks,priorityTag);
+if(!reqs.length)return{reqs:[],missing:[]};
+const text=String(idea||'').toLowerCase();
+const chipSet=new Set(Array.isArray(chips)?chips:[]);
+const missing=reqs.filter(req=>{
+const kwHit=(req.ideaKeywords||[]).some(kw=>text.includes(kw));
+const chipHit=(req.chips||[]).some(c=>chipSet.has(c));
+return !kwHit&&!chipHit;
+});
+return{reqs,missing};
+}
+export function evaluateEmpathyAlignment(s,allMap=PM){
+const reqs=empathyReqs(s?.picks||[],s?.priorityTag||null);
+if(!reqs.length)return{hasEmpathy:false,primaryPain:s?.pain||'',items:[],solvedCount:0,partialCount:0,totalCount:0,scorePct:0};
+const ideaText=String(s?.idea||'').toLowerCase();
+const chipSet=new Set(Array.isArray(s?.chips)?s.chips:[]);
+const selectedParts=(s?.parts||[]).map(id=>allMap[id]).filter(Boolean);
+const fixSet=new Set(Array.isArray(s?.fixes)?s.fixes:[]);
+const items=reqs.map(req=>{
+const ideaKw=(req.ideaKeywords||[]).find(kw=>ideaText.includes(kw));
+const ideaChip=(req.chips||[]).find(c=>chipSet.has(c));
+const ideaHit=Boolean(ideaKw||ideaChip);
+const buildHits=selectedParts.filter(p=>matchPartToReqs(p,[req.tag]).length>0).map(p=>p.name);
+const fixHit=(req.fixIds||[]).find(fid=>fixSet.has(fid));
+const buildOk=buildHits.length>0||Boolean(fixHit);
+let status='missed';
+if(buildOk&&ideaHit)status='solved';
+else if(buildOk||ideaHit)status='partial';
+let reason='';
+if(status==='solved'){
+const proof=buildHits.slice(0,2).join(', ')||(fixHit?FM[fixHit]?.name:'');
+reason=`Addressed in your pitch and backed by ${proof}${fixHit&&buildHits.length?` + ${FM[fixHit]?.name}`:''}.`;
+}else if(buildOk){
+const proof=buildHits.slice(0,2).join(', ')||(fixHit?FM[fixHit]?.name:'');
+reason=`Supported by ${proof}, but make this clearer in your Step 4 pitch.`;
+}else if(ideaHit){
+reason=`Mentioned in your pitch, but no Step 6 component or Step 9 fix actually delivers it yet.`;
+}else{
+reason=`Not covered yet — add matching components or adjust your pitch to solve this pain.`;
+}
+return{...req,ideaHit,buildHits,fixHit:fixHit?FM[fixHit]?.name:null,status,reason};
+});
+const solvedCount=items.filter(x=>x.status==='solved').length;
+const partialCount=items.filter(x=>x.status==='partial').length;
+const totalCount=items.length;
+const scorePct=Math.round(((solvedCount+partialCount*0.5)/totalCount)*100);
+return{hasEmpathy:true,primaryPain:s?.pain||'',items,solvedCount,partialCount,totalCount,scorePct};
+}
 export const SCENES=(sub,group='Infrastructure')=>{
 const ctx={
 Infrastructure:[`It's 8:30 AM and monsoon rain just flooded the road. "${sub}" hits right outside your college gate. What snaps first?`,`You file a complaint about "${sub}" on a portal and even attach a photo. Seven days later, what do you actually see?`,`Tomorrow your parents visit campus and run straight into "${sub}". What worries you most?`],

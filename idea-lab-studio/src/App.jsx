@@ -28,6 +28,11 @@ import {
   metrics,
   scoresOf,
   verdictOf,
+  empathyReqs,
+  checkIdeaEmpathy,
+  evaluateEmpathyAlignment,
+  buildUserPersona,
+  generateHmw,
 } from './data';
 import { askMentor, detectCliches, defaultFlow, summary, pitchCopy } from './services/aiMentor';
 import { sfx } from './utils/sound';
@@ -41,6 +46,8 @@ import {
 } from './components/Effects';
 import Prototype3D from './components/Prototype3D';
 import ModularBuilder from './components/ModularBuilder';
+import EmpathySim from './components/EmpathySim';
+import { makeTopicKey, isTwistCovered } from './data/empathySim';
 import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
 import RoleGate from './components/RoleGate';
 import StudentJoin from './components/StudentJoin';
@@ -79,6 +86,28 @@ function loadProjectState(storageKey) {
     merged.parts = Array.isArray(merged.parts) ? merged.parts.filter((id) => liveMap[id]) : [];
     merged.fixes = Array.isArray(merged.fixes) ? merged.fixes.filter((id) => FM[id]) : [];
     merged.picks = Array.isArray(merged.picks) ? merged.picks : [];
+    merged.customReqs = Array.isArray(merged.customReqs) ? merged.customReqs.filter((r) => r && typeof r.text === 'string').slice(0, 6) : [];
+    merged.priorityTag = typeof merged.priorityTag === 'string' ? merged.priorityTag : null;
+    merged.hmw = typeof merged.hmw === 'string' ? merged.hmw : '';
+    merged.hmwEdited = Boolean(merged.hmwEdited);
+    const expectedTopicKey = makeTopicKey(merged.domain, merged.sub, merged.custom);
+    merged.empathyProfile =
+      merged.empathyProfile &&
+      typeof merged.empathyProfile === 'object' &&
+      merged.empathyProfile.topicKey === expectedTopicKey
+        ? merged.empathyProfile
+        : {};
+    merged.empathyTeamVotes = Array.isArray(merged.empathyTeamVotes)
+      ? merged.empathyTeamVotes.filter((v) => v?.topicKey === expectedTopicKey).slice(0, 12)
+      : [];
+    // If saved profile didn't match active topicKey, clear derived Step 3 fields so zero bleed persists
+    if (!merged.empathyProfile.topicKey) {
+      merged.picks = [];
+      merged.pain = '';
+      merged.priorityTag = null;
+      merged.hmw = '';
+      merged.hmwEdited = false;
+    }
     merged.chips = Array.isArray(merged.chips) ? merged.chips : [];
     merged.flow = Array.isArray(merged.flow) ? merged.flow : [];
     merged.step = Math.min(10, Math.max(1, Number(merged.step) || 1));
@@ -97,6 +126,12 @@ const init = {
   custom: false,
   picks: [],
   pain: '',
+  priorityTag: null,
+  customReqs: [],
+  hmw: '',
+  hmwEdited: false,
+  empathyProfile: {},
+  empathyTeamVotes: [],
   chips: [],
   idea: '',
   mentor: null,
@@ -147,7 +182,15 @@ const HeaderText = ({ t, sub, center = false, right }) => (
 );
 
 export default function App() {
-  const [session, setSession] = useState(() => loadSession());
+  const [session, setSession] = useState(() => {
+    const saved = loadSession();
+    // Keep Teacher & Student sessions across refreshes, but always show RoleGate on fresh load instead of sticking in Solo Demo.
+    if (saved?.role === 'solo' && window.location.hash !== '#/solo') {
+      saveSession(null);
+      return null;
+    }
+    return saved;
+  });
   const [route, setRoute] = useState(() => {
     const h = window.location.hash || '#/';
     if (h.startsWith('#/teacher')) return 'teacher';
@@ -218,7 +261,7 @@ export default function App() {
     sfx.click(s.sound);
     clearTimeout(saveTimerRef.current);
     if (session?.role === 'student' && session.sessionToken) {
-      leaveGroup(session.sessionToken).catch(() => {});
+      leaveGroup(session.sessionToken).catch(() => { });
     }
     applySession(null);
   };
@@ -257,10 +300,22 @@ export default function App() {
         return;
       }
 
-      if (!session) {
-        if (h.startsWith('#/teacher')) setRoute('teacher');
-        else if (h.startsWith('#/student')) setRoute('student');
-        else setRoute('home');
+      if (!session || session.role === 'solo') {
+        if (h.startsWith('#/teacher')) {
+          if (session) {
+            setSession(null);
+            saveSession(null);
+          }
+          setRoute('teacher');
+        } else if (h.startsWith('#/student')) {
+          if (session) {
+            setSession(null);
+            saveSession(null);
+          }
+          setRoute('student');
+        } else if (!session) {
+          setRoute('home');
+        }
       }
     };
 
@@ -426,7 +481,7 @@ export default function App() {
   const ok =
     {
       2: s.sub.trim().length > 3,
-      3: !!s.pain,
+      3: !!(s.empathyProfile?.completed || s.pain),
       4: s.chips.length > 0 && s.idea.trim().length > 10,
       5: s.flow.length >= 3,
       6: s.parts.length >= 2,
@@ -437,7 +492,7 @@ export default function App() {
   const sc = scoresOf(s, catalog.map);
   const chaosInfo = checkChaos(s, s.chaos, catalog.map);
   const buildWarnings = useMemo(() => validateBuild(s.parts, s.fixes, catalog.map), [s.parts, s.fixes, catalog.map]);
-  const P = { s, set, go, present, setPresent, catalog };
+  const P = { s, set, go, present, setPresent, catalog, session, authUser };
   const View = [S1, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10][s.step];
 
   const autoBalance = () => {
@@ -530,351 +585,357 @@ export default function App() {
             )}
           </AnimatePresence>
 
-      {/* Minimal, spacious top bar */}
-      {!present && (
-        <header className="noprint sticky top-0 z-30 border-b border-white/[0.06] bg-ink/80 backdrop-blur-xl">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3.5">
-            <button onClick={() => go(1)} className="flex items-center gap-2.5 whitespace-nowrap">
-              <span className="grid h-8 w-8 place-items-center rounded-lg border border-acc/30 bg-acc/10 text-acc">
-                <L.Lightbulb size={15} />
-              </span>
-              <span className="font-display text-[17px] tracking-tight">IDEA Lab</span>
-            </button>
-
-            {/* Sleek dot stepper + optional Classroom Group Badge */}
-            <div className="flex flex-1 flex-col items-center gap-1.5">
-              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium tracking-wide text-mut">
-                {session?.role === 'student' && session.room?.code && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-mono text-amber-300">
-                    {session.room.code} · {session.group?.name}
-                    {session.group?.join_pin && <span className="opacity-70">({session.group.join_pin})</span>}
+          {/* Minimal, spacious top bar */}
+          {!present && (
+            <header className="noprint sticky top-0 z-30 border-b border-white/[0.06] bg-ink/80 backdrop-blur-xl">
+              <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3.5">
+                <button onClick={() => go(1)} className="flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-acc/30 bg-acc/10 text-acc">
+                    <L.Lightbulb size={15} />
                   </span>
-                )}
-                <span>
-                  <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
-                </span>
-                {session?.role === 'student' && syncStatus && (
-                  <span className={`hidden text-[10px] sm:inline ${syncStatus === 'error' ? 'text-red-300' : syncStatus === 'saving' ? 'text-mut' : 'text-emerald-300'}`}>
-                    {syncStatus === 'saving' ? 'Saving…' : syncStatus === 'error' ? 'Sync error' : 'Saved to Team ✓'}
-                  </span>
-                )}
-              </div>
-              <div className="flex w-full max-w-[260px] items-center gap-1.5">
-                {STEPS.map((n, i) => {
-                  const k = i + 1;
-                  const can = k <= s.max;
-                  const cur = k === s.step;
-                  const done = k < s.step;
-                  return (
-                    <button
-                      key={n}
-                      disabled={!can}
-                      onClick={() => go(k)}
-                      title={`${k}. ${n}`}
-                      className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10 transition disabled:cursor-default"
-                    >
-                      <motion.div
-                        className={`h-full rounded-full ${cur ? 'bg-acc' : done ? 'bg-acc/60' : ''}`}
-                        initial={false}
-                        animate={{ width: cur || done ? '100%' : '0%' }}
-                        transition={{ type: 'spring', stiffness: 220, damping: 28 }}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                  <span className="font-display text-[17px] tracking-tight">IDEA Lab</span>
+                </button>
 
-            {/* Account + Tools controls */}
-            <div className="relative flex items-center gap-2">
-              <AccountButton
-                user={authUser}
-                onOpenSignIn={() => {
-                  sfx.click(s.sound);
-                  setAuthOpen(true);
-                }}
-                onSignOut={handleSignOut}
-              />
-
-              <button
-                onClick={() => {
-                  sfx.click(s.sound);
-                  setMenuOpen((o) => !o);
-                }}
-                aria-label="Workshop tools"
-                className={`grid h-8 w-8 place-items-center rounded-full border transition ${
-                  s.chaos
-                    ? 'border-red-400/50 bg-red-500/15 text-red-300'
-                    : 'border-white/10 text-mut hover:border-white/25 hover:text-tx'
-                }`}
-              >
-                <L.SlidersHorizontal size={14} />
-              </button>
-
-              <AnimatePresence>
-                {menuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                    transition={{ duration: 0.16 }}
-                    className="absolute right-0 top-11 w-72 rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
-                  >
-                    <div className="mb-3 flex items-center justify-between">
-                      <span className="text-xs font-medium text-tx">Workshop Controls</span>
-                      <AiBadge compact />
-                    </div>
-
-                    <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.08] px-3 py-2">
-                      <span className="text-xs text-mut">Workbench sounds</span>
-                      <button
-                        onClick={() => {
-                          const next = !s.sound;
-                          set({ sound: next });
-                          if (next) sfx.chime(true);
-                        }}
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
-                          s.sound ? 'bg-acc text-ink' : 'bg-white/10 text-mut'
-                        }`}
-                      >
-                        {s.sound ? 'On' : 'Off'}
-                      </button>
-                    </div>
-
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-acc">
-                        <L.Zap size={12} />
-                        Faculty Chaos Mode
+                {/* Sleek dot stepper + optional Classroom Group Badge */}
+                <div className="flex flex-1 flex-col items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium tracking-wide text-mut">
+                    {session?.role === 'student' && session.room?.code && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-mono text-amber-300">
+                        {session.room.code} · {session.group?.name}
+                        {session.group?.join_pin && <span className="opacity-70">({session.group.join_pin})</span>}
                       </span>
-                      {s.chaos && (
-                        <button onClick={() => triggerChaos(null)} className="text-[11px] text-mut underline hover:text-tx">
-                          Clear
+                    )}
+                    <span>
+                      <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
+                    </span>
+                    {session?.role === 'student' && syncStatus && (
+                      <span className={`hidden text-[10px] sm:inline ${syncStatus === 'error' ? 'text-red-300' : syncStatus === 'saving' ? 'text-mut' : 'text-emerald-300'}`}>
+                        {syncStatus === 'saving' ? 'Saving…' : syncStatus === 'error' ? 'Sync error' : 'Saved to Team ✓'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex w-full max-w-[260px] items-center gap-1.5">
+                    {STEPS.map((n, i) => {
+                      const k = i + 1;
+                      const can = k <= s.max;
+                      const cur = k === s.step;
+                      const done = k < s.step;
+                      return (
+                        <button
+                          key={n}
+                          disabled={!can}
+                          onClick={() => go(k)}
+                          title={`${k}. ${n}`}
+                          className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10 transition disabled:cursor-default"
+                        >
+                          <motion.div
+                            className={`h-full rounded-full ${cur ? 'bg-acc' : done ? 'bg-acc/60' : ''}`}
+                            initial={false}
+                            animate={{ width: cur || done ? '100%' : '0%' }}
+                            transition={{ type: 'spring', stiffness: 220, damping: 28 }}
+                          />
                         </button>
-                      )}
-                    </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
-                    <div className="space-y-1.5">
-                      {CHAOS_MODES.map((c) => {
-                        const on = s.chaos === c.id;
-                        return (
-                          <button
-                            key={c.id}
-                            onClick={() => triggerChaos(on ? null : c.id)}
-                            className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${
-                              on
-                                ? 'border-red-400/50 bg-red-500/10 text-red-200'
-                                : 'border-white/[0.07] text-tx/85 hover:border-acc/40'
-                            }`}
-                          >
-                            <Ic n={c.icon} size={13} className={on ? 'text-red-300' : 'text-acc'} />
-                            <span>{c.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        onClick={randomChaos}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-acc px-3 py-1.5 text-xs font-medium text-ink"
-                      >
-                        <L.Shuffle size={12} />
-                        Random twist
-                      </button>
-                      <button
-                        onClick={resetAll}
-                        className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-mut hover:text-tx"
-                      >
-                        Reset
-                      </button>
-                    </div>
-
+                {/* Account + Tools controls */}
+                <div className="relative flex items-center gap-2">
+                  {session?.role === 'solo' && (
                     <button
                       onClick={leaveClassroom}
-                      className="mt-2.5 w-full rounded-full border border-white/10 py-1.5 text-[11px] text-mut transition hover:border-amber-400/40 hover:text-tx"
+                      title="Switch to Teacher or Student classroom mode"
+                      className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500 hover:text-[#0E0E10] sm:inline-flex"
                     >
-                      {session?.role === 'student' ? 'Leave Team / Switch Room' : 'Back to Role Selection'}
+                      <L.Users size={12} />
+                      Teacher / Student
                     </button>
+                  )}
+                  <AccountButton
+                    user={authUser}
+                    onOpenSignIn={() => {
+                      sfx.click(s.sound);
+                      setAuthOpen(true);
+                    }}
+                    onSignOut={handleSignOut}
+                  />
+
+                  <button
+                    onClick={() => {
+                      sfx.click(s.sound);
+                      setMenuOpen((o) => !o);
+                    }}
+                    aria-label="Workshop tools"
+                    className={`grid h-8 w-8 place-items-center rounded-full border transition ${s.chaos
+                      ? 'border-red-400/50 bg-red-500/15 text-red-300'
+                      : 'border-white/10 text-mut hover:border-white/25 hover:text-tx'
+                      }`}
+                  >
+                    <L.SlidersHorizontal size={14} />
+                  </button>
+
+                  <AnimatePresence>
+                    {menuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                        transition={{ duration: 0.16 }}
+                        className="absolute right-0 top-11 w-72 rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
+                      >
+                        <div className="mb-3 flex items-center justify-between">
+                          <span className="text-xs font-medium text-tx">Workshop Controls</span>
+                          <AiBadge compact />
+                        </div>
+
+                        <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.08] px-3 py-2">
+                          <span className="text-xs text-mut">Workbench sounds</span>
+                          <button
+                            onClick={() => {
+                              const next = !s.sound;
+                              set({ sound: next });
+                              if (next) sfx.chime(true);
+                            }}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${s.sound ? 'bg-acc text-ink' : 'bg-white/10 text-mut'
+                              }`}
+                          >
+                            {s.sound ? 'On' : 'Off'}
+                          </button>
+                        </div>
+
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-acc">
+                            <L.Zap size={12} />
+                            Faculty Chaos Mode
+                          </span>
+                          {s.chaos && (
+                            <button onClick={() => triggerChaos(null)} className="text-[11px] text-mut underline hover:text-tx">
+                              Clear
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {CHAOS_MODES.map((c) => {
+                            const on = s.chaos === c.id;
+                            return (
+                              <button
+                                key={c.id}
+                                onClick={() => triggerChaos(on ? null : c.id)}
+                                className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${on
+                                  ? 'border-red-400/50 bg-red-500/10 text-red-200'
+                                  : 'border-white/[0.07] text-tx/85 hover:border-acc/40'
+                                  }`}
+                              >
+                                <Ic n={c.icon} size={13} className={on ? 'text-red-300' : 'text-acc'} />
+                                <span>{c.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            onClick={randomChaos}
+                            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-acc px-3 py-1.5 text-xs font-medium text-ink"
+                          >
+                            <L.Shuffle size={12} />
+                            Random twist
+                          </button>
+                          <button
+                            onClick={resetAll}
+                            className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-mut hover:text-tx"
+                          >
+                            Reset
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={leaveClassroom}
+                          className="mt-2.5 w-full rounded-full border border-white/10 py-1.5 text-[11px] text-mut transition hover:border-amber-400/40 hover:text-tx"
+                        >
+                          {session?.role === 'student' ? 'Leave Team / Switch Room' : 'Back to Role Selection'}
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+
+              {/* Slim live Chaos banner only when active */}
+              <AnimatePresence>
+                {s.chaos && CM[s.chaos] && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    className="overflow-hidden border-t border-white/[0.06]"
+                  >
+                    <div
+                      className={`mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-2 text-xs ${chaosInfo.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/[0.12] text-red-200'
+                        }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Ic n={CM[s.chaos].icon} size={13} />
+                        <b>{CM[s.chaos].name}:</b> {chaosInfo.msg}
+                      </span>
+                      <button onClick={() => triggerChaos(null)} className="underline opacity-75 hover:opacity-100">
+                        Dismiss
+                      </button>
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
-            </div>
-          </div>
+            </header>
+          )}
 
-          {/* Slim live Chaos banner only when active */}
-          <AnimatePresence>
-            {s.chaos && CM[s.chaos] && (
+          {present && (
+            <button
+              onClick={() => setPresent(false)}
+              className="noprint fixed right-5 top-5 z-40 flex items-center gap-1.5 rounded-full border border-white/15 bg-ink/85 px-4 py-2 text-xs font-medium text-tx backdrop-blur hover:border-acc/50"
+            >
+              <L.Minimize2 size={14} />
+              Exit Present
+            </button>
+          )}
+
+          <main className={`mx-auto max-w-5xl px-5 ${present ? 'py-10' : 'pb-36 pt-10 md:pt-12'}`}>
+            <AnimatePresence mode="wait">
               <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="overflow-hidden border-t border-white/[0.06]"
+                key={s.step}
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                transition={{ type: 'spring', stiffness: 260, damping: 28 }}
               >
-                <div
-                  className={`mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-2 text-xs ${
-                    chaosInfo.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/[0.12] text-red-200'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Ic n={CM[s.chaos].icon} size={13} />
-                    <b>{CM[s.chaos].name}:</b> {chaosInfo.msg}
-                  </span>
-                  <button onClick={() => triggerChaos(null)} className="underline opacity-75 hover:opacity-100">
-                    Dismiss
-                  </button>
-                </div>
+                <View {...P} />
               </motion.div>
-            )}
-          </AnimatePresence>
-        </header>
-      )}
+            </AnimatePresence>
+          </main>
 
-      {present && (
-        <button
-          onClick={() => setPresent(false)}
-          className="noprint fixed right-5 top-5 z-40 flex items-center gap-1.5 rounded-full border border-white/15 bg-ink/85 px-4 py-2 text-xs font-medium text-tx backdrop-blur hover:border-acc/50"
-        >
-          <L.Minimize2 size={14} />
-          Exit Present
-        </button>
-      )}
-
-      <main className={`mx-auto max-w-5xl px-5 ${present ? 'py-10' : 'pb-36 pt-10 md:pt-12'}`}>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={s.step}
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-          >
-            <View {...P} />
-          </motion.div>
-        </AnimatePresence>
-      </main>
-
-      {/* Collapsible Build Tray + floating bottom dock */}
-      {!present && s.step > 1 && (
-        <div className="noprint fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
-          <AnimatePresence>
-            {trayOpen && s.step >= 6 && s.step <= 9 && (
-              <motion.div
-                initial={{ opacity: 0, y: 14, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.98 }}
-                transition={{ type: 'spring', stiffness: 280, damping: 26 }}
-                className="w-full max-w-2xl rounded-3xl border border-white/[0.12] bg-[#141418]/95 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.7)] backdrop-blur-xl"
-              >
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="text-xs font-medium uppercase tracking-wider text-acc">
-                    Build Tray · {m.count} items · {m.level}
-                  </div>
-                  <button onClick={() => setTrayOpen(false)} className="text-mut hover:text-tx">
-                    <L.X size={15} />
-                  </button>
-                </div>
-
-                {/* Live validation warnings + Auto-Balance */}
-                {buildWarnings.length > 0 && (
-                  <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] px-3.5 py-2.5 text-xs">
-                    <div className="space-y-0.5 text-amber-200">
-                      {buildWarnings.map((w) => (
-                        <div key={w.id}>• {w.msg}</div>
-                      ))}
+          {/* Collapsible Build Tray + floating bottom dock */}
+          {!present && s.step > 1 && (
+            <div className="noprint fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
+              <AnimatePresence>
+                {trayOpen && s.step >= 6 && s.step <= 9 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 14, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.98 }}
+                    transition={{ type: 'spring', stiffness: 280, damping: 26 }}
+                    className="w-full max-w-2xl rounded-3xl border border-white/[0.12] bg-[#141418]/95 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+                  >
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="text-xs font-medium uppercase tracking-wider text-acc">
+                        Build Tray · {m.count} items · {m.level}
+                      </div>
+                      <button onClick={() => setTrayOpen(false)} className="text-mut hover:text-tx">
+                        <L.X size={15} />
+                      </button>
                     </div>
-                    <button
-                      onClick={autoBalance}
-                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-acc px-3 py-1.5 font-medium text-ink hover:brightness-110"
-                    >
-                      <L.Wand2 size={12} />
-                      Auto-Balance
-                    </button>
-                  </div>
-                )}
 
-                {/* Selected component chips with qty controls */}
-                <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
-                  {s.parts.filter((id) => catalog.map[id]).map((id) => {
-                    const p = catalog.map[id];
-                    const q = (s.partQty || {})[id] || 1;
-                    return (
-                      <div
-                        key={id}
-                        className="flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] pl-3 pr-1.5 py-1 text-xs"
-                      >
-                        <span className="max-w-[140px] truncate text-tx">{p.name}</span>
-                        <button onClick={() => dockQty(id, -1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
-                          <L.Minus size={11} />
-                        </button>
-                        <span className="tabular-nums text-acc">×{q}</span>
-                        <button onClick={() => dockQty(id, 1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
-                          <L.Plus size={11} />
+                    {/* Live validation warnings + Auto-Balance */}
+                    {buildWarnings.length > 0 && (
+                      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] px-3.5 py-2.5 text-xs">
+                        <div className="space-y-0.5 text-amber-200">
+                          {buildWarnings.map((w) => (
+                            <div key={w.id}>• {w.msg}</div>
+                          ))}
+                        </div>
+                        <button
+                          onClick={autoBalance}
+                          className="flex shrink-0 items-center gap-1.5 rounded-full bg-acc px-3 py-1.5 font-medium text-ink hover:brightness-110"
+                        >
+                          <L.Wand2 size={12} />
+                          Auto-Balance
                         </button>
                       </div>
-                    );
-                  })}
-                  {!s.parts.length && (
-                    <span className="text-xs text-mut">No parts selected yet. Add a custom part or hit Auto-Balance.</span>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                    )}
 
-          <div className="flex w-full max-w-xl items-center justify-between gap-3 rounded-full border border-white/[0.12] bg-[#141418]/90 px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl">
-            <button
-              onClick={() => go(s.step - 1)}
-              className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm text-mut transition hover:bg-white/5 hover:text-tx"
-            >
-              <L.ArrowLeft size={15} />
-              Back
-            </button>
-
-            {s.step >= 6 && s.step <= 9 && (
-              <button
-                onClick={() => {
-                  sfx.click(s.sound);
-                  setTrayOpen((o) => !o);
-                }}
-                className="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs transition hover:bg-white/5 sm:text-sm"
-              >
-                <span className="tabular-nums">
-                  <b className={m.cost > budgetCap ? 'text-red-300' : 'text-acc'}>{inr(m.cost)}</b>
-                  <span className="hidden text-mut sm:inline"> · {sc.res}% fit</span>
-                </span>
-                {buildWarnings.length > 0 && (
-                  <span className="h-2 w-2 rounded-full bg-amber-400" title={`${buildWarnings.length} warning(s)`} />
+                    {/* Selected component chips with qty controls */}
+                    <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
+                      {s.parts.filter((id) => catalog.map[id]).map((id) => {
+                        const p = catalog.map[id];
+                        const q = (s.partQty || {})[id] || 1;
+                        return (
+                          <div
+                            key={id}
+                            className="flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] pl-3 pr-1.5 py-1 text-xs"
+                          >
+                            <span className="max-w-[140px] truncate text-tx">{p.name}</span>
+                            <button onClick={() => dockQty(id, -1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
+                              <L.Minus size={11} />
+                            </button>
+                            <span className="tabular-nums text-acc">×{q}</span>
+                            <button onClick={() => dockQty(id, 1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
+                              <L.Plus size={11} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {!s.parts.length && (
+                        <span className="text-xs text-mut">No parts selected yet. Add a custom part or hit Auto-Balance.</span>
+                      )}
+                    </div>
+                  </motion.div>
                 )}
-                <L.ChevronUp size={14} className={`text-mut transition ${trayOpen ? 'rotate-180' : ''}`} />
-              </button>
-            )}
+              </AnimatePresence>
 
-            {s.step < 10 ? (
-              <button
-                disabled={!ok}
-                onClick={() => go(s.step + 1)}
-                className="sheen-btn flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink transition hover:brightness-110 disabled:pointer-events-none disabled:opacity-35"
-              >
-                Continue
-                <L.ArrowRight size={15} />
-              </button>
-            ) : (
-              <button
-                onClick={() => setPresent(true)}
-                className="flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink"
-              >
-                <L.Maximize2 size={14} />
-                Present
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-      <GoogleSignInModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={handleSignInSuccess}
-      />
+              <div className="flex w-full max-w-xl items-center justify-between gap-3 rounded-full border border-white/[0.12] bg-[#141418]/90 px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+                <button
+                  onClick={() => go(s.step - 1)}
+                  className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm text-mut transition hover:bg-white/5 hover:text-tx"
+                >
+                  <L.ArrowLeft size={15} />
+                  Back
+                </button>
+
+                {s.step >= 6 && s.step <= 9 && (
+                  <button
+                    onClick={() => {
+                      sfx.click(s.sound);
+                      setTrayOpen((o) => !o);
+                    }}
+                    className="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs transition hover:bg-white/5 sm:text-sm"
+                  >
+                    <span className="tabular-nums">
+                      <b className={m.cost > budgetCap ? 'text-red-300' : 'text-acc'}>{inr(m.cost)}</b>
+                      <span className="hidden text-mut sm:inline"> · {sc.res}% fit</span>
+                    </span>
+                    {buildWarnings.length > 0 && (
+                      <span className="h-2 w-2 rounded-full bg-amber-400" title={`${buildWarnings.length} warning(s)`} />
+                    )}
+                    <L.ChevronUp size={14} className={`text-mut transition ${trayOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+
+                {s.step < 10 ? (
+                  <button
+                    disabled={!ok}
+                    onClick={() => go(s.step + 1)}
+                    className="sheen-btn flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink transition hover:brightness-110 disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    Continue
+                    <L.ArrowRight size={15} />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setPresent(true)}
+                    className="flex items-center gap-1.5 rounded-full bg-acc px-5 py-2 text-sm font-medium text-ink"
+                  >
+                    <L.Maximize2 size={14} />
+                    Present
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <GoogleSignInModal
+            open={authOpen}
+            onClose={() => setAuthOpen(false)}
+            onSuccess={handleSignInSuccess}
+          />
         </motion.div>
       )}
     </AnimatePresence>
@@ -946,11 +1007,10 @@ function S1({ s, set, go }) {
                 sfx.click(s.sound);
                 setG(x);
               }}
-              className={`rounded-full px-4 py-1.5 text-sm transition ${
-                g === x
-                  ? 'bg-tx font-medium text-ink'
-                  : 'border border-white/[0.08] text-mut hover:border-white/20 hover:text-tx'
-              }`}
+              className={`rounded-full px-4 py-1.5 text-sm transition ${g === x
+                ? 'bg-tx font-medium text-ink'
+                : 'border border-white/[0.08] text-mut hover:border-white/20 hover:text-tx'
+                }`}
             >
               {x}
             </button>
@@ -982,12 +1042,11 @@ function S1({ s, set, go }) {
             whileTap={{ scale: 0.98 }}
             onClick={() => {
               sfx.snap(s.sound);
-              set({ domain: d.name, sub: '', custom: false, picks: [], pain: '' });
+              set({ domain: d.name, sub: '', custom: false, picks: [], pain: '', priorityTag: null, customReqs: [], hmw: '', hmwEdited: false, empathyProfile: {}, empathyTeamVotes: [] });
               go(2);
             }}
-            className={`${card} spotlight-card group flex flex-col overflow-hidden text-left transition hover:border-acc/45 hover:shadow-[0_18px_46px_rgba(0,0,0,0.4)] ${
-              s.domain === d.name ? '!border-acc/80' : ''
-            }`}
+            className={`${card} spotlight-card group flex flex-col overflow-hidden text-left transition hover:border-acc/45 hover:shadow-[0_18px_46px_rgba(0,0,0,0.4)] ${s.domain === d.name ? '!border-acc/80' : ''
+              }`}
           >
             <div className="relative h-28 w-full overflow-hidden">
               <img
@@ -1063,17 +1122,15 @@ function S2({ s, set, go }) {
               whileTap={{ scale: 0.98 }}
               onClick={() => {
                 sfx.snap(s.sound);
-                set({ sub: x, custom: false, picks: [], pain: '' });
+                set({ sub: x, custom: false, picks: [], pain: '', priorityTag: null, customReqs: [], hmw: '', hmwEdited: false, empathyProfile: {}, empathyTeamVotes: [] });
               }}
-              className={`${card} spotlight-card flex items-center justify-between gap-4 p-6 text-left transition ${
-                active ? '!border-acc bg-acc/10' : 'hover:border-white/25'
-              }`}
+              className={`${card} spotlight-card flex items-center justify-between gap-4 p-6 text-left transition ${active ? '!border-acc bg-acc/10' : 'hover:border-white/25'
+                }`}
             >
               <span className="text-lg font-medium">{x}</span>
               <span
-                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border transition ${
-                  active ? 'border-acc bg-acc text-ink' : 'border-white/15 text-transparent'
-                }`}
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border transition ${active ? 'border-acc bg-acc text-ink' : 'border-white/15 text-transparent'
+                  }`}
               >
                 <L.Check size={14} />
               </span>
@@ -1089,7 +1146,7 @@ function S2({ s, set, go }) {
                 autoFocus
                 rows={2}
                 value={s.sub}
-                onChange={(e) => set({ sub: e.target.value })}
+                onChange={(e) => set({ sub: e.target.value, picks: [], pain: '', priorityTag: null, hmw: '', hmwEdited: false, empathyProfile: {}, empathyTeamVotes: [] })}
                 placeholder="Example: Water tank on our hostel roof overflows every night"
                 className="mt-2 w-full bg-transparent text-sm outline-none placeholder:text-mut/60"
               />
@@ -1098,7 +1155,7 @@ function S2({ s, set, go }) {
             <button
               onClick={() => {
                 sfx.click(s.sound);
-                set({ custom: true, sub: '', picks: [], pain: '' });
+                set({ custom: true, sub: '', picks: [], pain: '', priorityTag: null, customReqs: [], hmw: '', hmwEdited: false, empathyProfile: {}, empathyTeamVotes: [] });
               }}
               className="flex h-full min-h-[28px] w-full items-center gap-2 font-medium text-acc"
             >
@@ -1112,141 +1169,10 @@ function S2({ s, set, go }) {
   );
 }
 
-/* STEP 3: Full-Stage "Be There" Interactive Game */
-function S3({ s, set }) {
-  const group = DOMAINS.find((d) => d.name === s.domain)?.group || 'Infrastructure';
-  const sc = SCENES(s.sub, group);
-  const i = s.picks.length;
-  const [timeLeft, setTimeLeft] = useState(12);
-  const [reaction, setReaction] = useState(null);
-  const reactTimer = useRef(null);
-
-  useEffect(() => () => clearTimeout(reactTimer.current), []);
-
-  useEffect(() => {
-    if (i >= 3 || reaction) return;
-    setTimeLeft(12);
-    const t = setInterval(() => setTimeLeft((x) => Math.max(0, x - 1)), 1000);
-    return () => clearInterval(t);
-  }, [i, reaction]);
-
-  const pick = (tag, reactText) => {
-    sfx.snap(s.sound);
-    clearTimeout(reactTimer.current);
-    setReaction({ tag, text: reactText });
-    reactTimer.current = setTimeout(() => {
-      const p = [...s.picks, tag];
-      setReaction(null);
-      if (p.length === 3) sfx.chime(s.sound);
-      set({ picks: p, pain: p.length === 3 ? PAIN[top(p)] : '' });
-    }, 1050);
-  };
-
-  return (
-    <div className="mx-auto max-w-2xl">
-      <HeaderText
-        center
-        t="Step into their shoes"
-        sub={`Three fast moments dealing with "${s.sub}". Go with your gut.`}
-      />
-
-      {i < 3 ? (
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -16 }}
-            transition={{ type: 'spring', stiffness: 260, damping: 26 }}
-            className={`${card} relative overflow-hidden p-7 md:p-10`}
-          >
-            {/* Slim countdown progress edge */}
-            <div className="absolute inset-x-0 top-0 h-1 bg-white/5">
-              <motion.div
-                className={`h-full ${timeLeft <= 3 ? 'bg-red-400' : 'bg-acc'}`}
-                animate={{ width: `${(timeLeft / 12) * 100}%` }}
-                transition={{ duration: 0.9, ease: 'linear' }}
-              />
-            </div>
-
-            <div className="mb-6 flex items-center justify-between text-xs text-mut">
-              <span className="font-medium text-acc">Moment {i + 1} / 3</span>
-              <div className="flex gap-1.5">
-                {[0, 1, 2].map((dot) => (
-                  <span
-                    key={dot}
-                    className={`h-1.5 w-6 rounded-full ${
-                      dot < i ? 'bg-emerald-400' : dot === i ? 'bg-acc' : 'bg-white/15'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <p className="font-display mb-8 text-2xl leading-snug md:text-[28px]">{sc[i].q}</p>
-
-            {reaction ? (
-              <motion.div
-                initial={{ scale: 0.96, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                className="rounded-2xl border border-acc/35 bg-acc/10 p-6"
-              >
-                <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-acc">
-                  +1 {reaction.tag}
-                </div>
-                <p className="text-[15px] leading-relaxed text-tx">{reaction.text}</p>
-              </motion.div>
-            ) : (
-              <div className="grid gap-3">
-                {sc[i].o.map(([t, tag, reactText]) => (
-                  <motion.button
-                    whileHover={{ x: 6 }}
-                    whileTap={{ scale: 0.985 }}
-                    key={t}
-                    onClick={() => pick(tag, reactText)}
-                    className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] px-5 py-4 text-left text-[15px] transition hover:border-acc/60 hover:bg-acc/[0.06]"
-                  >
-                    <span>{t}</span>
-                    <span className="shrink-0 text-xs text-mut">{tag}</span>
-                  </motion.button>
-                ))}
-              </div>
-            )}
-          </motion.div>
-        </AnimatePresence>
-      ) : (
-        <motion.div
-          initial={{ scale: 0.92, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-          className="relative overflow-hidden rounded-3xl border border-acc/50 bg-gradient-to-br from-acc/15 via-[#16161A] to-[#16161A] p-9 text-center shadow-[0_24px_70px_rgba(245,158,11,0.12)]"
-        >
-          <SparkBurst triggerKey={s.pain} />
-          <div className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full bg-acc/20 px-3.5 py-1 text-xs font-medium text-acc">
-            <L.Award size={14} />
-            Core user pain unlocked
-          </div>
-          <p className="font-display text-2xl leading-snug md:text-3xl">{s.pain}</p>
-          <div className="mt-6 flex flex-wrap justify-center gap-2">
-            {s.picks.map((tag, idx) => (
-              <span key={idx} className="rounded-full border border-white/10 bg-ink/50 px-3 py-1 text-xs text-tx/80">
-                {tag}
-              </span>
-            ))}
-          </div>
-          <button
-            onClick={() => {
-              sfx.click(s.sound);
-              set({ picks: [], pain: '' });
-            }}
-            className="mt-6 text-xs text-mut underline hover:text-tx"
-          >
-            Replay scenario
-          </button>
-        </motion.div>
-      )}
-    </div>
-  );
+/* STEP 3: Dynamic 3-Format Team Empathy Challenge */
+function S3({ s, set, session, authUser }) {
+  const topicKey = makeTopicKey(s.domain, s.sub, s.custom);
+  return <EmpathySim key={topicKey} s={s} set={set} session={session} authUser={authUser} />;
 }
 
 /* STEP 4: Clean Solution Studio + "Roast My Idea" */
@@ -1259,6 +1185,8 @@ function S4({ s, set }) {
   const aliveRef = useRef(true);
   const tone = s.mentorTone || 'roast';
   const cliches = useMemo(() => detectCliches(s.idea, s.chips), [s.idea, s.chips]);
+  const empathyCheck = useMemo(() => checkIdeaEmpathy(s.idea, s.chips, s.picks, s.priorityTag), [s.idea, s.chips, s.picks, s.priorityTag]);
+  const missionHmw = s.hmw?.trim() || (s.picks?.length ? generateHmw(s.domain, s.sub, s.picks, s.priorityTag, s.chaos) : '');
 
   useEffect(() => {
     aliveRef.current = true;
@@ -1323,6 +1251,48 @@ function S4({ s, set }) {
         </div>
       </div>
 
+      {/* Minimal Step 3 Empathy Profile whisper carried into Step 4 */}
+      {(s.empathyProfile?.completed || empathyCheck.reqs.length > 0) && (
+        <div className="mb-7 border-l-2 border-acc/60 pl-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-mut">
+            <span className="font-medium uppercase tracking-[0.14em] text-acc">From Step 3</span>
+            {s.empathyProfile?.squeezedLabel && (
+              <span>Felt the squeeze: <b className="font-medium text-amber-300">{s.empathyProfile.squeezedLabel}</b></span>
+            )}
+            {s.empathyProfile?.twistIgnored && (
+              <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-medium text-red-300">
+                Skipped twist: {s.empathyProfile.twistHeadline}
+              </span>
+            )}
+            {s.empathyProfile?.move && !s.empathyProfile?.twistIgnored && (
+              <span className="text-emerald-300">· {s.empathyProfile.playStyle || 'Adapted'} ({s.empathyProfile.impactFinal}/100)</span>
+            )}
+          </div>
+          {(s.empathyProfile?.teamNote || s.empathyProfile?.observation) ? (
+            <p className="font-display mt-1 text-base italic leading-snug text-tx/95">
+              “{s.empathyProfile.teamNote || s.empathyProfile.observation}”
+            </p>
+          ) : s.empathyProfile?.moveLabel ? (
+            <p className="mt-1 text-xs text-tx/90">{s.empathyProfile.moveLabel}</p>
+          ) : missionHmw ? (
+            <p className="mt-1 text-xs text-tx/90">{missionHmw}</p>
+          ) : null}
+          {s.empathyProfile?.groundHack?.title && !s.idea.includes(s.empathyProfile.groundHack.title) && (
+            <button
+              onClick={() => {
+                sfx.snap(s.sound);
+                const h = s.empathyProfile.groundHack;
+                set({ idea: s.idea.trim() ? `${s.idea.trim()} Using Ground Hack: ${h.title}.` : `Build ${s.sub} with ${h.title} — ${h.desc}` });
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-acc/40 bg-acc/10 px-3 py-1 text-[11px] font-medium text-acc transition hover:bg-acc hover:text-ink"
+            >
+              <L.Sparkles size={11} />
+              + Add Ground Hack: {s.empathyProfile.groundHack.title}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Approach chips */}
       <div className="mb-5 flex flex-wrap gap-2">
         {CHIPS.map((c) => {
@@ -1335,9 +1305,8 @@ function S4({ s, set }) {
                 sfx.click(s.sound);
                 set({ chips: on ? s.chips.filter((x) => x !== c) : [...s.chips, c], mentor: null });
               }}
-              className={`rounded-full border px-4 py-2 text-sm transition ${
-                on ? 'border-acc bg-acc font-medium text-ink' : 'border-white/[0.08] text-mut hover:border-white/25 hover:text-tx'
-              }`}
+              className={`rounded-full border px-4 py-2 text-sm transition ${on ? 'border-acc bg-acc font-medium text-ink' : 'border-white/[0.08] text-mut hover:border-white/25 hover:text-tx'
+                }`}
             >
               {c}
             </motion.button>
@@ -1357,6 +1326,16 @@ function S4({ s, set }) {
         <div className="mt-3 flex items-center gap-2 text-xs text-amber-300">
           <L.AlertCircle size={14} className="shrink-0" />
           {cliches[0]}
+        </div>
+      )}
+
+      {s.idea.trim().length > 15 && empathyCheck.missing.length > 0 && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-3.5 py-2.5 text-xs text-amber-200">
+          <L.Target size={14} className="mt-0.5 shrink-0 text-acc" />
+          <span>
+            Your pitch doesn&apos;t mention your Step 3 need yet:{' '}
+            <b className="text-tx">{empathyCheck.missing[0].need}</b>. Add how your solution tackles it — or let the AI Mentor roast this blind spot.
+          </span>
         </div>
       )}
 
@@ -1571,9 +1550,8 @@ function S7({ s, set, go, catalog }) {
                     sfx.click(s.sound);
                     setMode(id);
                   }}
-                  className={`rounded-full px-3.5 py-1.5 font-medium transition ${
-                    mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'
-                  }`}
+                  className={`rounded-full px-3.5 py-1.5 font-medium transition ${mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'
+                    }`}
                 >
                   {label}
                 </button>
@@ -1586,9 +1564,8 @@ function S7({ s, set, go, catalog }) {
                   sfx.pop(s.sound);
                   setRun(!run);
                 }}
-                className={`${btn} sheen-btn flex items-center gap-2 ${
-                  run ? 'border border-acc text-acc' : 'bg-acc text-ink'
-                }`}
+                className={`${btn} sheen-btn flex items-center gap-2 ${run ? 'border border-acc text-acc' : 'bg-acc text-ink'
+                  }`}
               >
                 {run ? <L.Square size={14} /> : <L.Play size={14} />}
                 {run ? 'Stop' : 'Run'}
@@ -1665,13 +1642,12 @@ function S7({ s, set, go, catalog }) {
                   }}
                   style={{ left: n.x + '%', top: n.y + '%', x: '-50%', y: '-50%' }}
                   animate={{ scale: isAct ? 1.09 : isSel ? 1.05 : 1 }}
-                  className={`absolute z-10 w-36 rounded-2xl border px-3 py-3 text-center text-xs font-medium shadow-xl transition ${
-                    isSel
-                      ? 'border-acc bg-acc/15 text-tx'
-                      : isAct
+                  className={`absolute z-10 w-36 rounded-2xl border px-3 py-3 text-center text-xs font-medium shadow-xl transition ${isSel
+                    ? 'border-acc bg-acc/15 text-tx'
+                    : isAct
                       ? 'border-acc/80 bg-[#18181D] text-tx'
                       : 'border-white/[0.12] bg-[#16161A]/95 text-tx/90 hover:border-acc/40'
-                  }`}
+                    }`}
                 >
                   {isAct && (
                     <motion.span
@@ -1741,6 +1717,44 @@ function S8({ s, catalog }) {
         t="Real-world stress test"
         sub="Let’s see how your build survives four harsh Indian field conditions."
       />
+
+      {/* Step 3 Plot Twist Callback — verifies whether Step 6 parts & Step 9 fixes actually solved the twist */}
+      {s.empathyProfile?.completed && s.empathyProfile?.twistHeadline && (() => {
+        const covered = isTwistCovered(s.empathyProfile, s.parts, s.fixes, partMap);
+        const good = covered || !s.empathyProfile.twistIgnored;
+        return (
+          <div
+            className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-3.5 text-xs ${
+              covered
+                ? 'border-emerald-400/45 bg-emerald-500/[0.1] text-emerald-200'
+                : good
+                ? 'border-amber-400/40 bg-amber-500/[0.08] text-amber-200'
+                : 'border-red-400/40 bg-red-500/[0.08] text-red-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              <L.Zap size={15} className="mt-0.5 shrink-0" />
+              <div>
+                <div className="font-semibold">
+                  {covered
+                    ? `Twist Solved in Build: “${s.empathyProfile.twistHeadline}”`
+                    : s.empathyProfile.twistIgnored
+                    ? `Step 3 Twist Still Unfixed: “${s.empathyProfile.twistHeadline}”`
+                    : `Protect Against Twist: “${s.empathyProfile.twistHeadline}”`}
+                </div>
+                <p className="mt-0.5 text-[11px] opacity-85">
+                  {covered
+                    ? `Your components/fixes actively cover ${s.empathyProfile.squeezedLabel} (${s.empathyProfile.groundHack?.title || 'twist addressed'}).`
+                    : `Recommended Ground Hack: ${s.empathyProfile.groundHack?.title || 'Add matching protection'} — add it in Step 6 or Step 9.`}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-full border border-current/35 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
+              {covered ? 'Solved ✓' : 'Add fix'}
+            </span>
+          </div>
+        );
+      })()}
 
       <div className="space-y-3.5">
         {TESTS.map(([t, ic], i) => {
@@ -1850,9 +1864,8 @@ function S9({ s, set, catalog }) {
               layout
               key={f.id}
               onClick={() => tog(f.id)}
-              className={`rounded-2xl border p-6 text-left transition ${
-                on ? 'border-emerald-400/55 bg-emerald-400/[0.07]' : 'border-white/[0.08] bg-surf/80 hover:border-acc/40'
-              }`}
+              className={`rounded-2xl border p-6 text-left transition ${on ? 'border-emerald-400/55 bg-emerald-400/[0.07]' : 'border-white/[0.08] bg-surf/80 hover:border-acc/40'
+                }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="font-medium">{f.name}</span>
@@ -1903,10 +1916,11 @@ function S10({ s, set, present, setPresent, catalog }) {
   const chaosInfo = checkChaos(s, s.chaos, partMap);
   const v = verdictOf(sc, chaosInfo);
   const actions = nextActions(s, sc);
+  const alignment = evaluateEmpathyAlignment(s, partMap);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(pitchCopy(s, sc, v, m.cost, m.level));
+      await navigator.clipboard.writeText(pitchCopy(s, sc, v, m.cost, m.level, alignment));
       sfx.chime(s.sound);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -1961,6 +1975,36 @@ function S10({ s, set, present, setPresent, catalog }) {
               className="font-display mt-1.5 w-full bg-transparent text-3xl outline-none placeholder:text-tx/80 md:text-4xl"
             />
             <p className="mt-2 text-sm text-mut">{s.pain}</p>
+            {s.empathyProfile?.completed && (
+              <div className="mt-3 space-y-1 border-l-2 border-acc/50 pl-3.5 text-xs text-mut">
+                {s.empathyProfile.squeezedLabel && (
+                  <p><span className="text-amber-300">Who felt the squeeze:</span> {s.empathyProfile.squeezedLabel}</p>
+                )}
+                {(s.empathyProfile.moveLabel || s.empathyProfile.mindsetShift) && (
+                  <p>
+                    <span className={s.empathyProfile.twistIgnored ? 'text-red-300' : 'text-emerald-300'}>
+                      {s.empathyProfile.playStyle ? `${s.empathyProfile.playStyle} (${s.empathyProfile.impactAfterTwist} → ${s.empathyProfile.impactFinal}/100):` : 'How mind changed:'}
+                    </span>{' '}
+                    {s.empathyProfile.moveLabel || s.empathyProfile.mindsetShift}
+                  </p>
+                )}
+                {s.empathyProfile.blindSpot && (
+                  <p><span className="text-red-300">Watch out for:</span> {s.empathyProfile.blindSpot}</p>
+                )}
+                {s.empathyProfile.groundHack?.title && (
+                  <p>
+                    <span className="text-acc">{s.empathyProfile.hackUnlocked ? 'Earned Ground Hack:' : 'Suggested Ground Hack:'}</span>{' '}
+                    {s.empathyProfile.groundHack.title}
+                  </p>
+                )}
+              </div>
+            )}
+            {(s.hmw?.trim() || (s.picks?.length > 0)) && (
+              <p className="mt-2.5 rounded-xl border border-acc/25 bg-acc/[0.06] px-3.5 py-2 text-xs leading-relaxed text-tx/90">
+                <span className="mr-1.5 font-semibold uppercase tracking-wider text-acc">Mission:</span>
+                {s.hmw?.trim() || generateHmw(s.domain, s.sub, s.picks, s.priorityTag, s.chaos)}
+              </p>
+            )}
           </div>
           <input
             value={s.team}
@@ -2001,6 +2045,52 @@ function S10({ s, set, present, setPresent, catalog }) {
           <Ring v={sc.fit} l="Real-world fit" color="#10B981" />
           <Ring v={sc.cost} l="Cost efficiency" color="#E5A93B" />
         </div>
+
+        {/* Step 3 -> Step 10 Empathy Alignment Check */}
+        {alignment.hasEmpathy && (
+          <div className="border-t border-white/[0.08] pt-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-acc">
+                <L.Target size={13} />
+                Empathy Alignment (Step 3 Check)
+              </div>
+              <span
+                className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                style={{
+                  borderColor: alignment.scorePct >= 75 ? '#10B98166' : alignment.scorePct >= 40 ? '#F59E0B66' : '#EF444466',
+                  color: alignment.scorePct >= 75 ? '#6EE7B7' : alignment.scorePct >= 40 ? '#FCD34D' : '#FCA5A5',
+                  backgroundColor: alignment.scorePct >= 75 ? 'rgba(16,185,129,0.1)' : alignment.scorePct >= 40 ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)',
+                }}
+              >
+                {alignment.solvedCount}/{alignment.totalCount} solved · {alignment.scorePct}% aligned
+              </span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {alignment.items.map((item) => {
+                const stColor = item.status === 'solved' ? '#10B981' : item.status === 'partial' ? '#F59E0B' : '#EF4444';
+                const stLabel = item.status === 'solved' ? 'Solved' : item.status === 'partial' ? 'Partial' : 'Missed';
+                return (
+                  <div
+                    key={item.tag}
+                    className="rounded-2xl border bg-ink/45 p-4"
+                    style={{ borderColor: `${stColor}40` }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-tx">{item.need}</span>
+                      <span
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold text-ink"
+                        style={{ background: stColor }}
+                      >
+                        {stLabel}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-mut">{item.reason}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-6 border-t border-white/[0.08] pt-6 text-sm sm:grid-cols-2">
           <div>

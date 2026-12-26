@@ -17,8 +17,9 @@ import {
   Minus,
   Check,
   Eraser,
+  Target,
 } from 'lucide-react';
-import { CATS, KITS, ROLES, ROLE_TO_CAT } from '../data';
+import { CATS, KITS, ROLES, ROLE_TO_CAT, empathyReqs, matchPartToReqs } from '../data';
 import { generateParts } from '../services/aiMentor';
 import { sfx } from '../utils/sound';
 import { sanitizeImportPayload } from '../utils/security';
@@ -40,6 +41,7 @@ const emptyForm = {
 
 export default function ModularBuilder({ s, set, catalog }) {
   const [tab, setTab] = useState('All');
+  const [onlyMatches, setOnlyMatches] = useState(false);
   const [manage, setManage] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDefault, setEditingDefault] = useState(null);
@@ -73,11 +75,19 @@ export default function ModularBuilder({ s, set, catalog }) {
     return ['All', ...CATS, ...extra];
   }, [catalog.visible]);
 
+  const step3Reqs = useMemo(() => empathyReqs(s.picks || [], s.priorityTag || null), [s.picks, s.priorityTag]);
+
   const displayed = useMemo(() => {
     const pool = manage ? catalog.all : catalog.visible;
-    if (tab === 'All') return pool;
-    return pool.filter((p) => getCatLabel(p) === tab);
-  }, [manage, catalog, tab]);
+    const byTab = tab === 'All' ? pool : pool.filter((p) => getCatLabel(p) === tab);
+    if (!onlyMatches || !step3Reqs.length) return byTab;
+    return byTab.filter((p) => matchPartToReqs(p, s.picks).length > 0);
+  }, [manage, catalog, tab, onlyMatches, step3Reqs, s.picks]);
+
+  const matchCount = useMemo(() => {
+    if (!step3Reqs.length) return 0;
+    return catalog.visible.filter((p) => matchPartToReqs(p, s.picks).length > 0).length;
+  }, [catalog.visible, step3Reqs, s.picks]);
 
   const hiddenDefaults = catalog.all.filter((p) => !p.custom && p.hidden);
 
@@ -514,6 +524,49 @@ export default function ModularBuilder({ s, set, catalog }) {
         )}
       </AnimatePresence>
 
+      {/* Step 3 Empathy Matches Banner */}
+      {step3Reqs.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-acc/25 bg-acc/[0.05] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-tx/90">
+            <Target size={14} className="shrink-0 text-acc" />
+            <span className="font-medium text-acc">From Step 3:</span>
+            {step3Reqs.map((r) => (
+              <span
+                key={r.tag}
+                title={r.why}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] ${
+                  r.isCore ? 'border-acc/40 bg-acc/10 text-acc' : 'border-white/10 bg-ink/50 text-tx/85'
+                }`}
+              >
+                {r.isCore ? '★ ' : ''}{r.short}
+              </span>
+            ))}
+            <span className="text-[11px] text-mut">· {matchCount} parts highlighted</span>
+            {s.empathyProfile?.groundHack?.title && (
+              <span
+                title={s.empathyProfile.groundHack.desc}
+                className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-200"
+              >
+                Hack: {s.empathyProfile.groundHack.title}
+              </span>
+            )}
+          </div>
+          <button
+            onClick={() => {
+              sfx.click(s.sound);
+              setOnlyMatches((v) => !v);
+            }}
+            className={`rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+              onlyMatches
+                ? 'border-acc bg-acc text-ink'
+                : 'border-acc/35 text-acc hover:bg-acc/10'
+            }`}
+          >
+            {onlyMatches ? 'Showing matches ✓' : 'Filter Step 3 matches'}
+          </button>
+        </div>
+      )}
+
       {/* Category filter tabs */}
       <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto pb-1">
         {tabList.map((label) => {
@@ -540,6 +593,7 @@ export default function ModularBuilder({ s, set, catalog }) {
         {displayed.map((p) => {
           const on = s.parts.includes(p.id);
           const qty = qtyMap[p.id] || 1;
+          const reqMatches = step3Reqs.length ? matchPartToReqs(p, s.picks) : [];
           return (
             <motion.div
               layout
@@ -554,9 +608,22 @@ export default function ModularBuilder({ s, set, catalog }) {
                   ? 'border-white/[0.05] bg-ink/40 opacity-50'
                   : on
                   ? 'border-acc bg-acc/[0.09]'
+                  : reqMatches.length
+                  ? 'border-acc/30 bg-surf/85 hover:border-acc/60'
                   : 'border-white/[0.08] bg-surf/80 hover:border-white/25'
               }`}
             >
+              {reqMatches.length > 0 && (
+                <div
+                  title={reqMatches.map((r) => `${r.tag}: ${r.need}`).join(' • ')}
+                  className="mb-2.5 inline-flex w-fit items-center gap-1.5 rounded-full border border-acc/35 bg-acc/[0.1] px-2.5 py-0.5 text-[10px] font-medium text-acc"
+                >
+                  <Target size={10} className="shrink-0" />
+                  <span>Matches your Step 3 need</span>
+                  <span className="opacity-70">· {reqMatches.map((r) => r.short).slice(0, 2).join(', ')}</span>
+                </div>
+              )}
+
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
