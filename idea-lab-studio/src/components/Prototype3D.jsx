@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { PM, MSG, resolveCatalog } from '../data';
+import { PM, MSG, ROLES, ROLE_TO_CAT, resolveCatalog } from '../data';
 import { sfx } from '../utils/sound';
 import {
   SCENE_THEMES,
@@ -469,6 +469,38 @@ export default function Prototype3D({ s, set, catalog }) {
     color: '#e59a1a',
   });
 
+  // Quick Create Custom Part straight inside 3D Studio
+  const [partDraft, setPartDraft] = useState({ name: '', cost: '', role: 'Sensor' });
+  const [convertDraft, setConvertDraft] = useState({ role: 'Enclosure', cost: '0' });
+
+  const createCustomPartHere = (e) => {
+    e?.preventDefault();
+    const nm = partDraft.name.trim().slice(0, 48);
+    if (!nm) return;
+    sfx.chime(s.sound);
+    const id = 'cust_' + Date.now() + '_' + Math.floor(Math.random() * 999);
+    const cat = ROLE_TO_CAT[partDraft.role] ?? 0;
+    const part = {
+      id,
+      name: nm,
+      cat,
+      cost: Math.max(0, Math.min(500000, Math.round(Number(partDraft.cost) || 0))),
+      role: partDraft.role,
+      cx: 1,
+      io: '',
+      desc: `Custom ${partDraft.role.toLowerCase()} added inside 3D Studio.`,
+      custom: true,
+    };
+    const nextCustoms = [...(Array.isArray(s.customParts) ? s.customParts : []), part];
+    set({
+      customParts: nextCustoms,
+      parts: [...(Array.isArray(s.parts) ? s.parts : []), id],
+      partQty: { ...(s.partQty || {}), [id]: 1 },
+    });
+    setPartDraft({ name: '', cost: '', role: partDraft.role });
+    setEventLog(`Created & dropped "${nm}" into your 3D model!`);
+  };
+
   const chassis = s.chassis || 'box';
   const finish = s.finish || 'carbon';
   const sceneTheme = s.sceneTheme || 'grid';
@@ -513,8 +545,8 @@ export default function Prototype3D({ s, set, catalog }) {
       scene.background = new THREE.Color(themeObj.bg);
       scene.fog = new THREE.Fog(themeObj.bg, 16, 36);
 
-      const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 80);
-      camera.position.set(7.2, 5.4, 8.8);
+      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 80);
+      camera.position.set(5.8, 4.2, 7.0);
 
       renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
       renderer.setSize(width, height);
@@ -538,10 +570,10 @@ export default function Prototype3D({ s, set, catalog }) {
       controls.maxPolarAngle = Math.PI / 2 - 0.03;
       controls.target.set(0, chassis === 'pole' ? 1.6 : 0.75, 0);
 
-      // Studio lighting
-      scene.add(new THREE.HemisphereLight('#f4f3ee', '#1f2028', 0.95));
-      const key = new THREE.DirectionalLight('#fff7e8', 1.75);
-      key.position.set(8, 13, 9);
+      // Brighter 3-point editorial studio lighting so the hero model pops crisply
+      scene.add(new THREE.HemisphereLight('#f4f3ee', '#262833', 1.25));
+      const key = new THREE.DirectionalLight('#fff8eb', 2.2);
+      key.position.set(7, 13, 8);
       key.castShadow = true;
       key.shadow.mapSize.set(1024, 1024);
       key.shadow.camera.left = -10;
@@ -552,14 +584,18 @@ export default function Prototype3D({ s, set, catalog }) {
       key.shadow.camera.far = 36;
       scene.add(key);
 
-      const rim = new THREE.DirectionalLight('#f59e0b', 0.8);
-      rim.position.set(-8, 5, -7);
+      const rim = new THREE.DirectionalLight('#f59e0b', 1.25);
+      rim.position.set(-7, 5.5, -6);
       scene.add(rim);
+
+      const fill = new THREE.DirectionalLight('#38bdf8', 0.45);
+      fill.position.set(-5, 3, 7);
+      scene.add(fill);
 
       // Ground plane matching selected world theme
       const floor = new THREE.Mesh(
         new THREE.CircleGeometry(22, 64),
-        new THREE.MeshStandardMaterial({ color: themeObj.floor, roughness: 0.92, metalness: 0.05 })
+        new THREE.MeshStandardMaterial({ color: themeObj.floor, roughness: 0.88, metalness: 0.08 })
       );
       floor.rotation.x = -Math.PI / 2;
       floor.receiveShadow = true;
@@ -568,6 +604,19 @@ export default function Prototype3D({ s, set, catalog }) {
       const grid = new THREE.GridHelper(18, 36, themeObj.gridA, themeObj.gridB);
       grid.position.y = 0.006;
       scene.add(grid);
+
+      // Subtle glowing amber centerpiece pedestal ring + expanding pulse wave
+      const pedestalMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.4 });
+      const pedestalRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.025, 10, 64), pedestalMat);
+      pedestalRing.rotation.x = Math.PI / 2;
+      pedestalRing.position.y = 0.02;
+      scene.add(pedestalRing);
+
+      const waveMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.0, side: THREE.DoubleSide });
+      const radarWave = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.34, 64), waveMat);
+      radarWave.rotation.x = -Math.PI / 2;
+      radarWave.position.y = 0.03;
+      scene.add(radarWave);
 
       solarTex = makeSolarTexture();
       const assembly = new THREE.Group();
@@ -865,8 +914,25 @@ export default function Prototype3D({ s, set, catalog }) {
         const { running: isRun, exploded: isExp, autoSpin: isSpin, parts: curParts } = stateRef.current;
 
         controls.autoRotate = isSpin;
-        controls.autoRotateSpeed = 1.4;
+        controls.autoRotateSpeed = isRun ? 2.2 : 1.1;
         controls.update();
+
+        // Living centerpiece animations: breathing pedestal glow + expanding radar wave during simulation
+        pedestalMat.emissiveIntensity = isRun ? 0.9 + Math.sin(t * 4.5) * 0.45 : 0.45 + Math.sin(t * 1.8) * 0.18;
+        if (isRun) {
+          const wPhase = (t * 0.65) % 1;
+          const ws = 1 + wPhase * 1.65;
+          radarWave.scale.set(ws, ws, 1);
+          waveMat.opacity = (1 - wPhase) * 0.42;
+        } else {
+          const idlePhase = (t * 0.25) % 1;
+          const ws = 1 + idlePhase * 0.4;
+          radarWave.scale.set(ws, ws, 1);
+          waveMat.opacity = (1 - idlePhase) * 0.12;
+        }
+
+        // Subtle alive float on the whole prototype assembly
+        assembly.position.y = isExp ? Math.sin(t * 1.4) * 0.04 : Math.sin(t * 1.8) * 0.03;
 
         Object.entries(partNodes).forEach(([id, obj]) => {
           const home = obj.userData.home;
@@ -1386,21 +1452,63 @@ export default function Prototype3D({ s, set, catalog }) {
             )}
 
             {drawerTab === 'parts' && (
-              <div className="space-y-1">
-                {availableToAdd.map((p) => (
+              <div className="space-y-2.5">
+                {/* Inline Create Your Own Custom Part form */}
+                <form onSubmit={createCustomPartHere} className="space-y-2 rounded-xl border border-acc/35 bg-acc/[0.06] p-2.5 text-xs">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-acc">
+                    + Add Your Own Part
+                  </div>
+                  <input
+                    value={partDraft.name}
+                    onChange={(e) => setPartDraft({ ...partDraft, name: e.target.value })}
+                    placeholder="Part name (e.g. IR Sensor, Buzzer)"
+                    className="w-full rounded-lg border border-white/10 bg-[#0E0E10] px-2.5 py-1.5 text-xs text-tx outline-none focus:border-acc/60"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      max="500000"
+                      value={partDraft.cost}
+                      onChange={(e) => setPartDraft({ ...partDraft, cost: e.target.value })}
+                      placeholder="Cost ₹"
+                      className="w-full rounded-lg border border-white/10 bg-[#0E0E10] px-2.5 py-1.5 text-xs text-tx outline-none focus:border-acc/60"
+                    />
+                    <select
+                      value={partDraft.role}
+                      onChange={(e) => setPartDraft({ ...partDraft, role: e.target.value })}
+                      className="w-full rounded-lg border border-white/10 bg-[#0E0E10] px-2 py-1.5 text-xs text-tx outline-none"
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
                   <button
-                    key={p.id}
-                    draggable
-                    onDragStart={(e) => startDragPayload(e, { kind: 'part', id: p.id })}
-                    onClick={() => { sfx.snap(s.sound); set({ parts: [...s.parts, p.id] }); setEventLog(`Added ${p.name}!`); }}
-                    className="flex w-full cursor-grab items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs hover:bg-white/10 active:cursor-grabbing"
-                    title="Click to add or drag straight onto 3D model"
+                    type="submit"
+                    disabled={!partDraft.name.trim()}
+                    className="w-full rounded-full bg-acc py-1.5 text-[11px] font-semibold text-ink transition hover:brightness-110 disabled:opacity-40"
                   >
-                    <span>{p.name}</span>
-                    <span className="tabular-nums text-acc">{p.cost ? inr(p.cost) : 'Free'}</span>
+                    Create &amp; Drop into 3D
                   </button>
-                ))}
-                {!availableToAdd.length && <div className="py-3 text-center text-xs text-mut">All parts already added!</div>}
+                </form>
+
+                <div className="space-y-1">
+                  {availableToAdd.map((p) => (
+                    <button
+                      key={p.id}
+                      draggable
+                      onDragStart={(e) => startDragPayload(e, { kind: 'part', id: p.id })}
+                      onClick={() => { sfx.snap(s.sound); set({ parts: [...s.parts, p.id] }); setEventLog(`Added ${p.name}!`); }}
+                      className="flex w-full cursor-grab items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs hover:bg-white/10 active:cursor-grabbing"
+                      title="Click to add or drag straight onto 3D model"
+                    >
+                      <span>{p.name}</span>
+                      <span className="tabular-nums text-acc">{p.cost ? inr(p.cost) : 'Free'}</span>
+                    </button>
+                  ))}
+                  {!availableToAdd.length && <div className="py-2 text-center text-[11px] text-mut">All catalog parts already added!</div>}
+                </div>
               </div>
             )}
 
@@ -1418,9 +1526,15 @@ export default function Prototype3D({ s, set, catalog }) {
         {/* Selected Object Transform Inspector (Shapes / Props) */}
         {selObj && (
           <div className="absolute bottom-4 right-4 z-20 w-72 rounded-2xl border border-acc/40 bg-[#141418]/[0.94] p-3.5 text-xs backdrop-blur-xl">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="truncate font-medium text-acc">{selObj.name}</span>
-              <button onClick={() => setSelected(null)} className="text-mut hover:text-tx"><X size={13} /></button>
+            <div className="mb-2.5 flex items-center gap-2">
+              <input
+                value={selObj.name}
+                onChange={(e) => updateSelectedObj({ name: e.target.value.slice(0, 48) })}
+                placeholder="Name this shape..."
+                aria-label="Shape name"
+                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0E0E10] px-2.5 py-1 text-xs font-medium text-acc outline-none focus:border-acc/60"
+              />
+              <button onClick={() => setSelected(null)} className="shrink-0 text-mut hover:text-tx"><X size={13} /></button>
             </div>
 
             {/* Position X / Y / Z */}
@@ -1475,6 +1589,61 @@ export default function Prototype3D({ s, set, catalog }) {
                 className="shrink-0 rounded-full border border-white/15 px-2.5 py-0.5 text-[10px] hover:border-acc/50"
               >
                 ↻ 45°
+              </button>
+            </div>
+
+            {/* Turn any named shape into a real project Element / Component */}
+            <div className="mb-2.5 flex items-center gap-1.5 rounded-xl border border-acc/25 bg-acc/[0.06] p-2">
+              <select
+                value={convertDraft.role}
+                onChange={(e) => setConvertDraft({ ...convertDraft, role: e.target.value })}
+                className="rounded bg-[#0E0E10] px-1.5 py-1 text-[10px] text-tx outline-none"
+                title="Element role"
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min="0"
+                max="500000"
+                value={convertDraft.cost}
+                onChange={(e) => setConvertDraft({ ...convertDraft, cost: e.target.value })}
+                placeholder="₹"
+                title="Estimated cost (₹)"
+                className="w-14 rounded bg-[#0E0E10] px-1.5 py-1 text-[10px] text-tx outline-none"
+              />
+              <button
+                type="button"
+                disabled={!String(selObj.name || '').trim()}
+                onClick={() => {
+                  const cleanName = String(selObj.name || '').trim().slice(0, 48);
+                  if (!cleanName) return;
+                  sfx.chime(s.sound);
+                  const newId = 'cust_' + Date.now() + '_' + Math.floor(Math.random() * 999);
+                  const cat = ROLE_TO_CAT[convertDraft.role] ?? 3;
+                  const newPart = {
+                    id: newId,
+                    name: cleanName,
+                    cat,
+                    cost: Math.max(0, Math.min(500000, Math.round(Number(convertDraft.cost) || 0))),
+                    role: convertDraft.role,
+                    cx: 1,
+                    io: '',
+                    desc: `Custom 3D element (${selObj.shape || selObj.propType || 'shape'}).`,
+                    custom: true,
+                  };
+                  set({
+                    customParts: [...(Array.isArray(s.customParts) ? s.customParts : []), newPart],
+                    parts: [...(Array.isArray(s.parts) ? s.parts : []), newId],
+                    partQty: { ...(s.partQty || {}), [newId]: 1 },
+                  });
+                  setEventLog(`Saved "${cleanName}" as a real project component (synced to Step 6 & Blueprint)!`);
+                }}
+                className="ml-auto shrink-0 rounded-full bg-acc px-2.5 py-1 text-[10px] font-semibold text-ink hover:brightness-110 disabled:opacity-40"
+              >
+                + Make Element
               </button>
             </div>
 

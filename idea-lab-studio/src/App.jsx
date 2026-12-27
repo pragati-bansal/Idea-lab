@@ -1608,35 +1608,59 @@ function S7({ s, set, go, catalog }) {
   const issues = useMemo(() => diagnoseCanvas(s.parts, s.fixes, partMap), [s.parts, s.fixes, partMap]);
 
   return (
-    <div>
-      <HeaderText
-        t={mode === 'blueprint' ? 'Implementation blueprint' : '3D prototype studio'}
-        sub={mode === 'blueprint' ? 'Drag components, connect live wires, cut power or trigger sensor spikes, and verify your system.' : 'Orbit, explode, customize finishes, resize parts, and inspect your physical build.'}
-        right={
-          <div className="flex rounded-full border border-white/10 bg-surf p-0.5 text-xs">
-            {[
-              ['blueprint', 'Blueprint'],
-              ['3d', '3D Model'],
-            ].map(([id, label]) => (
+    <div className="pb-12">
+      <div className="mb-6">
+        <h1 className="font-display text-3xl leading-[1.12] md:text-[42px]">
+          {mode === 'blueprint' ? 'Implementation blueprint' : '3D prototype studio'}
+        </h1>
+        <p className="mt-2 max-w-2xl text-[15px] text-mut">
+          {mode === 'blueprint'
+            ? 'Drag components, connect live wires, cut power or trigger sensor spikes, and verify your system.'
+            : 'Orbit, zoom, add custom parts, resize, animate signals, and inspect your physical build.'}
+        </p>
+
+        {/* Big, bold unmistakable Blueprint / 3D Model switcher */}
+        <div className="mt-5 grid max-w-xl grid-cols-2 gap-3 rounded-2xl border border-white/[0.1] bg-[#121216] p-1.5">
+          {[
+            { id: 'blueprint', label: 'Blueprint', desc: 'Wire & simulate signals', Icon: L.Network },
+            { id: '3d', label: '3D Model', desc: 'Build & animate in 3D', Icon: L.Box },
+          ].map(({ id, label, desc, Icon }) => {
+            const active = mode === id;
+            return (
               <button
                 key={id}
                 onClick={() => {
-                  sfx.click(s.sound);
+                  sfx.snap(s.sound);
                   setMode(id);
                 }}
-                className={`rounded-full px-3.5 py-1.5 font-medium transition ${mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'}`}
+                className={`relative flex items-center gap-3 rounded-xl px-4 py-3 text-left transition ${
+                  active ? 'text-ink' : 'text-tx/85 hover:bg-white/[0.04]'
+                }`}
               >
-                {label}
+                {active && (
+                  <motion.span
+                    layoutId="s7-big-mode"
+                    transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+                    className="absolute inset-0 rounded-xl bg-acc shadow-[0_6px_24px_rgba(245,158,11,0.3)]"
+                  />
+                )}
+                <span className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${active ? 'bg-ink/15 text-ink' : 'bg-white/[0.06] text-acc'}`}>
+                  <Icon size={18} />
+                </span>
+                <span className="relative min-w-0">
+                  <span className="block text-sm font-bold tracking-tight sm:text-base">{label}</span>
+                  <span className={`hidden text-[11px] sm:block ${active ? 'text-ink/75' : 'text-mut'}`}>{desc}</span>
+                </span>
               </button>
-            ))}
-          </div>
-        }
-      />
+            );
+          })}
+        </div>
+      </div>
 
       {mode === 'blueprint' ? (
         <BlueprintCanvas s={s} set={set} go={go} catalog={catalog} />
       ) : (
-        <div className="space-y-3 pb-2">
+        <div className="space-y-3 pb-6">
           <Suspense
             fallback={
               <div className="grid h-[500px] place-items-center rounded-3xl border border-white/[0.08] bg-[#141418] text-sm text-mut">
