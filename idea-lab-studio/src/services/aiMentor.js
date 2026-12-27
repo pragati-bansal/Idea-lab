@@ -43,6 +43,66 @@ async function callAiProxy(payload) {
   }
 }
 
+const DOMAIN_COMPETITORS = {
+  'Smart City': 'Swachhata App, ICCC Smart City dashboards, and municipal grievance portals',
+  'Waste Management': 'Swachhata App, Kabadiwala Connect, and Recykal',
+  'Urban Mobility': 'Chalo, Namma Yatri, Google Maps live transit, and Rapido',
+  'AgriTech': 'DeHaat, KisanSuvidha, Plantix, and Fasal sensors',
+  'Clean Water': 'Jal Jeevan Mission dashboards, DrinkPrime, and TankAI level alerts',
+  'Rural Healthcare': 'eSanjeevani, 108 Ambulance tracking, and mSehat',
+  "Women's Safety": '112 India app, SafetiPin, and Himmat Plus',
+  'Cyber Safety': 'Chakshu / Sanchar Saathi portal, 1930 helpline, and Truecaller scam alerts',
+  'Road Safety': 'Mappls hazard alerts, iRAD crash logging, and basic solar road studs',
+  'Elderly Care': 'Emoha, Khyaal, and basic GSM SOS pendants',
+  EdTech: 'DIKSHA, SWAYAM, PhysicsWallah, and YouTube playlists',
+  Accessibility: 'Be My Eyes, Seeing AI, and standard campus ramp retrofits',
+};
+
+// Honest rule-based Ideathon judge used ONLY when /api/ai isn't reachable (e.g., plain `vite` dev mode).
+// Clearly labeled source: 'local' so it is never confused with Gemini AI.
+export function localJudgeCritique(s, tone = 'roast') {
+  const idea = String(s.idea || '');
+  const low = idea.toLowerCase();
+  const chips = Array.isArray(s.chips) ? s.chips : [];
+  const prof = s.empathyProfile || {};
+  const cliches = detectCliches(idea, chips);
+
+  let flaw = '';
+  if (prof.twistIgnored && prof.twistHeadline) {
+    flaw =
+      tone === 'roast'
+        ? `You literally skipped the Step 3 twist (“${prof.twistHeadline}”) and kept your first pick — judges will eat that alive in 10 seconds! Show how you protect ${prof.squeezedLabel || 'that ignored group'}.`
+        : `Your team stayed with your first pick despite “${prof.twistHeadline}”. Try adding one backup step for ${prof.squeezedLabel || 'the people left out'}.`;
+  } else if (cliches.length) {
+    flaw = cliches[0] + ' Explain the exact moment a real person uses it without being forced.';
+  } else if (!/\b(offline|sms|voice|hindi|regional|solar|battery|low[- ]cost|₹|ip65|rain|dust|buzzer)\b/.test(low)) {
+    flaw =
+      tone === 'roast'
+        ? `Reads like a clean AC-room demo — what happens to "${s.sub}" when Wi-Fi dies, power cuts for 6 hours, or someone doesn't read English?`
+        : `Good start! Strengthen it by specifying how it survives weak signal, power cuts, or non-English users.`;
+  } else if (chips.includes('AI Computer Vision') && !/\b(light|camera|cost|dataset|night|rain)\b/.test(low)) {
+    flaw =
+      tone === 'roast'
+        ? `Throwing "AI Computer Vision" at "${s.sub}" sounds cool until monsoon darkness and a ₹5,500 Raspberry Pi blow your budget. Say what exact image enters and why a simpler sensor won't work.`
+        : `Check whether a cheaper sensor works before paying for Computer Vision — judges love frugal proof.`;
+  } else {
+    flaw =
+      tone === 'roast'
+        ? `Sharp idea, now prove adoption: after week two, why will tired users still bother with "${s.sub}" once the novelty wears off?`
+        : `Strong core direction! Next, define the one daily habit or trigger that keeps people using it after week two.`;
+  }
+
+  const existsBase = DOMAIN_COMPETITORS[s.domain] || 'existing municipal portals, WhatsApp groups, and manual paper logs';
+  const exists = `Similar attempts already exist: ${existsBase}. Tell judges in one line why yours beats them on the street/campus — faster, cheaper, or offline-first.`;
+
+  const hack = prof.groundHack?.title;
+  const twist = hack
+    ? `Build your pitch around “${hack}” — demo the failure moment first (not the dashboard!) so judges immediately feel why your version matters.`
+    : `Flip the pitch: skip the app signup completely and add a zero-tap physical cue (LED, buzzer, or missed-call SMS) that works on day one for anyone.`;
+
+  return { flaw, exists, twist, source: 'local', tone };
+}
+
 export async function askMentor(s, tone = 'roast') {
   const autoReqs = empathyReqs(s.picks || [], s.priorityTag || null).map((r) => `${r.tag}${r.isCore ? ' (#1 PRIORITY)' : ''}: ${r.need}`);
   const customReqs = Array.isArray(s.customReqs) ? s.customReqs.map((r) => `Custom: ${r.text}`).slice(0, 3) : [];
@@ -70,11 +130,11 @@ export async function askMentor(s, tone = 'roast') {
     chips: Array.isArray(s.chips) ? s.chips.slice(0, 8) : [],
     idea: s.idea || '',
   });
-  if (data?.error) return { error: data.error };
   if (data?.flaw && data?.exists && data?.twist) {
     return { flaw: data.flaw, exists: data.exists, twist: data.twist, source: 'gemini', tone };
   }
-  return { error: 'Unexpected AI response. Please try again.' };
+  // Fall back transparently to the honest Instant Judge Check when /api/ai isn't available locally
+  return { ...localJudgeCritique(s, tone), notice: data?.error || '' };
 }
 
 export async function generateParts(goal, existingNames = []) {

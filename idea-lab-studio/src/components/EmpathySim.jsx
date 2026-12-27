@@ -19,7 +19,7 @@ import {
   Sparkles,
   Lock,
 } from 'lucide-react';
-import { buildEmpathySim, computeMeters, avgScore, groundHackFor } from '../data/empathySim';
+import { buildEmpathySim, computeMeters, avgScore, groundHackFor } from '../utils/empathySim';
 import { DOMAINS, PAIN, generateHmw } from '../data';
 import { sfx } from '../utils/sound';
 import { SparkBurst } from './Effects';

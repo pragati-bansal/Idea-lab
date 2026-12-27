@@ -313,8 +313,8 @@ return{innovation:cl(40+s.chips.length*6+(s.mentor?10:0)+Math.min(s.idea.length/
 export function verdictOf(sc,chaosCheck=null){const a=(sc.innovation+sc.feasibility+sc.fit+sc.cost)/4;
 if(chaosCheck?.active&&!chaosCheck.ok)return['Adapt to Chaos First','it currently fails the live faculty constraint and needs one more quick pivot','#F59E0B'];
 return a>=75&&sc.res>=75?['Worth Implementing Now','it is ready to be built and tested on campus','#10B981']:a>=60?['High Potential Pilot','it deserves a small supervised pilot while the weak spots are closed','#F59E0B']:['Needs Iteration','it needs another round of improvements before anyone builds it','#EF4444']}
-export function nextActions(s,sc){
-const list=[],tests=evalTests(s.parts,s.fixes,s.chaos);
+export function nextActions(s,sc,allMap=PM){
+const list=[],tests=evalTests(s.parts,s.fixes,s.chaos,allMap);
 if(tests[0][0]!=='pass')list.push('Test offline storage or SMS fallback in a low-signal corridor on campus.');
 if(tests[1][0]!=='pass')list.push('Size a Li-ion battery pack for at least 6 hours of backup runtime.');
 if(tests[2][0]!=='pass')list.push('Put a prototype sensor inside a sealed IP65 box for a 48-hour water-spray check.');

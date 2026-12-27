@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { motion, Reorder, AnimatePresence } from 'framer-motion';
 import * as L from 'lucide-react';
 import {
@@ -44,10 +44,10 @@ import {
   SpotlightHandlers,
   VisualBanner,
 } from './components/Effects';
-import Prototype3D from './components/Prototype3D';
+const Prototype3D = lazy(() => import('./components/Prototype3D'));
 import ModularBuilder from './components/ModularBuilder';
 import EmpathySim from './components/EmpathySim';
-import { makeTopicKey, isTwistCovered } from './data/empathySim';
+import { makeTopicKey, isTwistCovered } from './utils/empathySim';
 import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
 import RoleGate from './components/RoleGate';
 import StudentJoin from './components/StudentJoin';
@@ -482,10 +482,26 @@ export default function App() {
     {
       2: s.sub.trim().length > 3,
       3: !!(s.empathyProfile?.completed || s.pain),
-      4: s.chips.length > 0 && s.idea.trim().length > 10,
+      4: s.chips.length > 0 && (typeof s.idea === 'string' ? s.idea.trim().length : 0) > 10,
       5: s.flow.length >= 3,
       6: s.parts.length >= 2,
     }[s.step] ?? true;
+
+  const unlockHint = useMemo(() => {
+    if (ok) return '';
+    if (s.step === 2) return 'Pick a sub-problem above or write at least 4 characters.';
+    if (s.step === 3) return 'Finish Stage 1 → Plot Twist to unlock your Empathy Profile.';
+    if (s.step === 4) {
+      const needChip = !Array.isArray(s.chips) || s.chips.length === 0;
+      const needIdea = (typeof s.idea === 'string' ? s.idea.trim().length : 0) <= 10;
+      if (needChip && needIdea) return 'Pick at least 1 approach chip and describe your idea (10+ chars).';
+      if (needChip) return 'Pick at least 1 approach chip above (e.g. IoT Sensors, Mobile App) to unlock.';
+      return 'Write a quick 1–2 line idea description (10+ characters) to unlock.';
+    }
+    if (s.step === 5) return 'Keep at least 3 stages in your plan.';
+    if (s.step === 6) return 'Select at least 2 components to build your prototype.';
+    return '';
+  }, [ok, s.step, s.chips, s.idea]);
 
   const budgetCap = s.chaos === 'budget30' ? 3500 : 5000;
   const m = metrics(s, catalog.map);
@@ -801,17 +817,14 @@ export default function App() {
           )}
 
           <main className={`mx-auto max-w-5xl px-5 ${present ? 'py-10' : 'pb-36 pt-10 md:pt-12'}`}>
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={s.step}
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -12 }}
-                transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-              >
-                <View {...P} />
-              </motion.div>
-            </AnimatePresence>
+            <motion.div
+              key={s.step}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <View {...P} />
+            </motion.div>
           </main>
 
           {/* Collapsible Build Tray + floating bottom dock */}
@@ -861,7 +874,7 @@ export default function App() {
                         return (
                           <div
                             key={id}
-                            className="flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] pl-3 pr-1.5 py-1 text-xs"
+                            className="flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] pl-3 pr-1.5 py-1 text-xs"
                           >
                             <span className="max-w-[140px] truncate text-tx">{p.name}</span>
                             <button onClick={() => dockQty(id, -1)} className="rounded-full p-0.5 text-mut hover:bg-white/10 hover:text-tx">
@@ -882,7 +895,13 @@ export default function App() {
                 )}
               </AnimatePresence>
 
-              <div className="flex w-full max-w-xl items-center justify-between gap-3 rounded-full border border-white/[0.12] bg-[#141418]/90 px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+              {unlockHint && (
+                <div className="rounded-full border border-amber-400/35 bg-[#141418]/95 px-4 py-1.5 text-center text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur-xl">
+                  {unlockHint}
+                </div>
+              )}
+
+              <div className="flex w-full max-w-xl items-center justify-between gap-2 rounded-full border border-white/[0.12] bg-[#141418]/90 px-2.5 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:gap-3 sm:px-3">
                 <button
                   onClick={() => go(s.step - 1)}
                   className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm text-mut transition hover:bg-white/5 hover:text-tx"
@@ -966,7 +985,20 @@ function S1({ s, set, go }) {
     sfx.pop(s.sound);
     const d = DOMAINS[Math.floor(Math.random() * DOMAINS.length)];
     const sub = d.subs[Math.floor(Math.random() * d.subs.length)];
-    set({ domain: d.name, sub, custom: false, picks: [], pain: '' });
+    set({
+      domain: d.name,
+      sub,
+      custom: false,
+      picks: [],
+      pain: '',
+      priorityTag: null,
+      customReqs: [],
+      hmw: '',
+      hmwEdited: false,
+      empathyProfile: {},
+      empathyTeamVotes: [],
+      mentor: null,
+    });
     go(2);
   };
 
@@ -1184,9 +1216,13 @@ function S4({ s, set }) {
   const phaseTimer = useRef(null);
   const aliveRef = useRef(true);
   const tone = s.mentorTone || 'roast';
-  const cliches = useMemo(() => detectCliches(s.idea, s.chips), [s.idea, s.chips]);
-  const empathyCheck = useMemo(() => checkIdeaEmpathy(s.idea, s.chips, s.picks, s.priorityTag), [s.idea, s.chips, s.picks, s.priorityTag]);
-  const missionHmw = s.hmw?.trim() || (s.picks?.length ? generateHmw(s.domain, s.sub, s.picks, s.priorityTag, s.chaos) : '');
+  const ideaText = typeof s.idea === 'string' ? s.idea : '';
+  const chipsList = Array.isArray(s.chips) ? s.chips : [];
+  const picksList = Array.isArray(s.picks) ? s.picks : [];
+  const prof = s.empathyProfile && typeof s.empathyProfile === 'object' ? s.empathyProfile : {};
+  const cliches = useMemo(() => detectCliches(ideaText, chipsList), [ideaText, chipsList]);
+  const empathyCheck = useMemo(() => checkIdeaEmpathy(ideaText, chipsList, picksList, s.priorityTag), [ideaText, chipsList, picksList, s.priorityTag]);
+  const missionHmw = (typeof s.hmw === 'string' && s.hmw.trim()) || (picksList.length ? generateHmw(s.domain, s.sub, picksList, s.priorityTag, s.chaos) : '');
 
   useEffect(() => {
     aliveRef.current = true;
@@ -1226,8 +1262,8 @@ function S4({ s, set }) {
   const applyTwist = () => {
     if (!s.mentor?.twist) return;
     sfx.snap(s.sound);
-    if (s.idea.includes(s.mentor.twist)) return;
-    set({ idea: `${s.idea.trim()} Twist: ${s.mentor.twist}` });
+    if (ideaText.includes(s.mentor.twist)) return;
+    set({ idea: `${ideaText.trim()} Twist: ${s.mentor.twist}` });
   };
 
   return (
@@ -1252,58 +1288,66 @@ function S4({ s, set }) {
       </div>
 
       {/* Minimal Step 3 Empathy Profile whisper carried into Step 4 */}
-      {(s.empathyProfile?.completed || empathyCheck.reqs.length > 0) && (
+      {(prof.completed || empathyCheck.reqs.length > 0) && (
         <div className="mb-7 border-l-2 border-acc/60 pl-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-mut">
             <span className="font-medium uppercase tracking-[0.14em] text-acc">From Step 3</span>
-            {s.empathyProfile?.squeezedLabel && (
-              <span>Felt the squeeze: <b className="font-medium text-amber-300">{s.empathyProfile.squeezedLabel}</b></span>
+            {prof.squeezedLabel && (
+              <span>Felt the squeeze: <b className="font-medium text-amber-300">{prof.squeezedLabel}</b></span>
             )}
-            {s.empathyProfile?.twistIgnored && (
+            {prof.twistIgnored && (
               <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-medium text-red-300">
-                Skipped twist: {s.empathyProfile.twistHeadline}
+                Skipped twist: {prof.twistHeadline}
               </span>
             )}
-            {s.empathyProfile?.move && !s.empathyProfile?.twistIgnored && (
-              <span className="text-emerald-300">· {s.empathyProfile.playStyle || 'Adapted'} ({s.empathyProfile.impactFinal}/100)</span>
+            {prof.move && !prof.twistIgnored && (
+              <span className="text-emerald-300">· {prof.playStyle || 'Adapted'} ({prof.impactFinal}/100)</span>
             )}
           </div>
-          {(s.empathyProfile?.teamNote || s.empathyProfile?.observation) ? (
+          {(prof.teamNote || prof.observation) ? (
             <p className="font-display mt-1 text-base italic leading-snug text-tx/95">
-              “{s.empathyProfile.teamNote || s.empathyProfile.observation}”
+              “{prof.teamNote || prof.observation}”
             </p>
-          ) : s.empathyProfile?.moveLabel ? (
-            <p className="mt-1 text-xs text-tx/90">{s.empathyProfile.moveLabel}</p>
+          ) : prof.moveLabel ? (
+            <p className="mt-1 text-xs text-tx/90">{prof.moveLabel}</p>
           ) : missionHmw ? (
             <p className="mt-1 text-xs text-tx/90">{missionHmw}</p>
           ) : null}
-          {s.empathyProfile?.groundHack?.title && !s.idea.includes(s.empathyProfile.groundHack.title) && (
+          {prof.groundHack?.title && !ideaText.includes(prof.groundHack.title) && (
             <button
               onClick={() => {
                 sfx.snap(s.sound);
-                const h = s.empathyProfile.groundHack;
-                set({ idea: s.idea.trim() ? `${s.idea.trim()} Using Ground Hack: ${h.title}.` : `Build ${s.sub} with ${h.title} — ${h.desc}` });
+                const h = prof.groundHack;
+                set({ idea: ideaText.trim() ? `${ideaText.trim()} Using Ground Hack: ${h.title}.` : `Build ${s.sub} with ${h.title} — ${h.desc}` });
               }}
               className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-acc/40 bg-acc/10 px-3 py-1 text-[11px] font-medium text-acc transition hover:bg-acc hover:text-ink"
             >
               <L.Sparkles size={11} />
-              + Add Ground Hack: {s.empathyProfile.groundHack.title}
+              + Add Ground Hack: {prof.groundHack.title}
             </button>
           )}
         </div>
       )}
 
-      {/* Approach chips */}
+      {/* Approach chips + live unlock step indicator */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span className={chipsList.length ? 'text-emerald-400' : 'text-amber-300 font-medium'}>
+          {chipsList.length ? `✓ ${chipsList.length} approach${chipsList.length === 1 ? '' : 'es'} picked` : '1. Pick at least 1 approach chip below'}
+        </span>
+        <span className={ideaText.trim().length > 10 ? 'text-emerald-400' : 'text-mut'}>
+          {ideaText.trim().length > 10 ? '✓ Idea ready' : '2. Describe your idea (10+ chars)'}
+        </span>
+      </div>
       <div className="mb-5 flex flex-wrap gap-2">
         {CHIPS.map((c) => {
-          const on = s.chips.includes(c);
+          const on = chipsList.includes(c);
           return (
             <motion.button
               whileTap={{ scale: 0.95 }}
               key={c}
               onClick={() => {
                 sfx.click(s.sound);
-                set({ chips: on ? s.chips.filter((x) => x !== c) : [...s.chips, c], mentor: null });
+                set({ chips: on ? chipsList.filter((x) => x !== c) : [...chipsList, c], mentor: null });
               }}
               className={`rounded-full border px-4 py-2 text-sm transition ${on ? 'border-acc bg-acc font-medium text-ink' : 'border-white/[0.08] text-mut hover:border-white/25 hover:text-tx'
                 }`}
@@ -1316,11 +1360,38 @@ function S4({ s, set }) {
 
       <textarea
         rows={4}
-        value={s.idea}
+        value={ideaText}
         onChange={(e) => set({ idea: e.target.value, mentor: null })}
         placeholder={`How will you solve "${s.sub}"?`}
         className="w-full rounded-2xl border border-white/[0.1] bg-surf/85 p-5 text-base leading-relaxed outline-none transition placeholder:text-mut/55 focus:border-acc/60"
       />
+
+      {/* Quick Ideathon Brainstorm Sparks (think-twice constraints) */}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="text-[11px] uppercase tracking-wider text-mut">Think twice:</span>
+        {[
+          { label: 'Offline-first', text: 'Works offline with SMS/buzzer fallback when signal drops.' },
+          { label: 'No English needed', text: 'Uses voice/color LEDs so first-time users need zero English menus.' },
+          { label: 'Under ₹1,500', text: 'Built with frugal ESP32 hardware under ₹1,500 so it actually scales.' },
+        ].map((sp) => (
+          <button
+            key={sp.label}
+            type="button"
+            onClick={() => {
+              sfx.click(s.sound);
+              if (ideaText.includes(sp.text)) return;
+              set({
+                idea: ideaText.trim() ? `${ideaText.trim()} ${sp.text}` : `${s.sub}: ${sp.text}`,
+                chips: chipsList.length ? chipsList : ['IoT Sensors'],
+                mentor: null,
+              });
+            }}
+            className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] text-tx/80 transition hover:border-acc/50 hover:text-acc"
+          >
+            + {sp.label}
+          </button>
+        ))}
+      </div>
 
       {cliches.length > 0 && (
         <div className="mt-3 flex items-center gap-2 text-xs text-amber-300">
@@ -1329,7 +1400,7 @@ function S4({ s, set }) {
         </div>
       )}
 
-      {s.idea.trim().length > 15 && empathyCheck.missing.length > 0 && (
+      {ideaText.trim().length > 15 && empathyCheck.missing.length > 0 && (
         <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-3.5 py-2.5 text-xs text-amber-200">
           <L.Target size={14} className="mt-0.5 shrink-0 text-acc" />
           <span>
@@ -1342,7 +1413,7 @@ function S4({ s, set }) {
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <button
-            disabled={busy || !s.chips.length || s.idea.trim().length <= 10}
+            disabled={busy || !chipsList.length || ideaText.trim().length <= 10}
             onClick={ask}
             className={`${btn} sheen-btn flex items-center gap-2 bg-acc text-ink shadow-[0_8px_28px_rgba(245,158,11,0.28)] hover:brightness-110`}
           >
@@ -1350,12 +1421,26 @@ function S4({ s, set }) {
             {busy ? PHASES[phase] : tone === 'roast' ? 'Roast My Idea' : 'Ask Mentor'}
           </button>
 
-          <button
-            onClick={() => set({ mentorTone: tone === 'roast' ? 'coach' : 'roast', mentor: null })}
-            className="text-xs text-mut underline decoration-white/20 underline-offset-4 hover:text-tx"
-          >
-            Mode: {tone === 'roast' ? 'Brutal Senior' : 'Helpful Coach'}
-          </button>
+          <div className="flex rounded-full border border-white/10 bg-surf p-0.5 text-xs">
+            {[
+              ['roast', 'Brutal Senior'],
+              ['coach', 'Helpful Coach'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  sfx.click(s.sound);
+                  set({ mentorTone: id, mentor: null });
+                }}
+                className={`rounded-full px-3 py-1 transition ${
+                  tone === id ? 'bg-white/[0.12] font-medium text-tx' : 'text-mut hover:text-tx'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1369,6 +1454,26 @@ function S4({ s, set }) {
       {s.mentor && (
         <div className="relative mt-9">
           {burstKey > 0 && <SparkBurst triggerKey={burstKey} />}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-mut">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-surf px-2.5 py-0.5 font-medium text-tx/90">
+              {s.mentor.source === 'gemini' ? (
+                <>
+                  <L.Sparkles size={11} className="text-emerald-400" />
+                  Live Gemini AI
+                </>
+              ) : (
+                <>
+                  <L.Zap size={11} className="text-acc" />
+                  Instant Judge Check
+                </>
+              )}
+            </span>
+            {s.mentor.source === 'local' && (
+              <span className="text-[11px] text-mut/75">
+                Deploy to Vercel with <code className="text-tx/80">GEMINI_API_KEY</code> for live Gemini critiques.
+              </span>
+            )}
+          </div>
           <div className="grid gap-4 md:grid-cols-3">
             {[
               ['Blind spot', 'AlertTriangle', s.mentor.flaw, 'text-amber-400'],
@@ -1460,16 +1565,37 @@ function S5({ s, set }) {
         </Reorder.Group>
       </div>
 
-      <button
-        onClick={() => {
-          sfx.snap(s.sound);
-          set({ flow: [...s.flow, { id: 'f' + Date.now(), t: 'New stage', d: 'What happens here?' }] });
-        }}
-        className={`${btn} mt-6 flex items-center gap-2 border border-white/[0.12] hover:border-acc/50 hover:text-acc`}
-      >
-        <L.Plus size={15} />
-        Add stage
-      </button>
+      <div className="mt-6 flex flex-wrap gap-3">
+        <button
+          onClick={() => {
+            sfx.snap(s.sound);
+            set({ flow: [...s.flow, { id: 'f' + Date.now(), t: 'New stage', d: 'What happens here?' }] });
+          }}
+          className={`${btn} flex items-center gap-2 border border-white/[0.12] hover:border-acc/50 hover:text-acc`}
+        >
+          <L.Plus size={15} />
+          Add stage
+        </button>
+        <button
+          onClick={() => {
+            sfx.snap(s.sound);
+            set({
+              flow: [
+                ...s.flow,
+                {
+                  id: 'fb_' + Date.now(),
+                  t: 'Backup if it fails',
+                  d: 'What happens if power cuts, Wi-Fi dies, or a sensor jams?',
+                },
+              ],
+            });
+          }}
+          className={`${btn} flex items-center gap-2 border border-amber-400/30 bg-amber-400/[0.06] text-amber-200 hover:border-acc/60`}
+        >
+          <L.ShieldAlert size={15} />
+          Add failure backup
+        </button>
+      </div>
     </div>
   );
 }
@@ -1577,7 +1703,18 @@ function S7({ s, set, go, catalog }) {
 
       {mode === '3d' ? (
         <div className="space-y-3">
-          <Prototype3D s={s} set={set} catalog={catalog} />
+          <Suspense
+            fallback={
+              <div className="grid h-[500px] place-items-center rounded-3xl border border-white/[0.08] bg-[#141418] text-sm text-mut">
+                <div className="flex items-center gap-2.5">
+                  <L.Loader2 size={16} className="animate-spin text-acc" />
+                  Loading 3D Prototype Studio...
+                </div>
+              </div>
+            }
+          >
+            <Prototype3D s={s} set={set} catalog={catalog} />
+          </Suspense>
           {issues.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 bg-amber-400/[0.06] px-5 py-3 text-xs text-amber-200">
               <span>Missing from your 3D build: {issues.map((it) => it.label).join(' · ')}</span>
@@ -1915,7 +2052,7 @@ function S10({ s, set, present, setPresent, catalog }) {
   const sc = scoresOf(s, partMap);
   const chaosInfo = checkChaos(s, s.chaos, partMap);
   const v = verdictOf(sc, chaosInfo);
-  const actions = nextActions(s, sc);
+  const actions = nextActions(s, sc, partMap);
   const alignment = evaluateEmpathyAlignment(s, partMap);
 
   const handleCopy = async () => {

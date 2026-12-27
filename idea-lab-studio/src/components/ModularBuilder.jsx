@@ -488,7 +488,7 @@ export default function ModularBuilder({ s, set, catalog }) {
               {templates.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {templates.map((tpl) => (
-                    <div key={tpl.id} className="flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.03] px-3 py-1 text-xs">
+                    <div key={tpl.id} className="flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.03] px-3 py-1 text-xs">
                       <button onClick={() => loadTemplate(tpl)} className="text-tx hover:text-acc">
                         {tpl.name}
                       </button>
