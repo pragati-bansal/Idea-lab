@@ -47,6 +47,7 @@ import {
 const Prototype3D = lazy(() => import('./components/Prototype3D'));
 import ModularBuilder from './components/ModularBuilder';
 import EmpathySim from './components/EmpathySim';
+import BlueprintCanvas from './components/BlueprintCanvas';
 import { makeTopicKey, isTwistCovered } from './utils/empathySim';
 import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
 import RoleGate from './components/RoleGate';
@@ -82,6 +83,10 @@ function loadProjectState(storageKey) {
     merged.partQty = merged.partQty && typeof merged.partQty === 'object' ? merged.partQty : {};
     merged.sceneObjects = Array.isArray(merged.sceneObjects) ? merged.sceneObjects : [];
     merged.sceneTheme = typeof merged.sceneTheme === 'string' ? merged.sceneTheme : 'grid';
+    merged.partOffsets = merged.partOffsets && typeof merged.partOffsets === 'object' ? merged.partOffsets : {};
+    merged.partScales = merged.partScales && typeof merged.partScales === 'object' ? merged.partScales : {};
+    merged.showWires = merged.showWires !== false;
+    merged.blueprint = merged.blueprint && typeof merged.blueprint === 'object' ? merged.blueprint : {};
     const liveMap = resolveCatalog(merged.customParts, merged.catalogEdits).map;
     merged.parts = Array.isArray(merged.parts) ? merged.parts.filter((id) => liveMap[id]) : [];
     merged.fixes = Array.isArray(merged.fixes) ? merged.fixes.filter((id) => FM[id]) : [];
@@ -148,6 +153,9 @@ const init = {
   sceneTheme: 'grid',
   sceneObjects: [],
   partOffsets: {},
+  partScales: {},
+  showWires: true,
+  blueprint: {},
   snapshot3d: null,
   chaos: null,
   sound: false,
@@ -482,7 +490,7 @@ export default function App() {
     {
       2: s.sub.trim().length > 3,
       3: !!(s.empathyProfile?.completed || s.pain),
-      4: s.chips.length > 0 && (typeof s.idea === 'string' ? s.idea.trim().length : 0) > 10,
+      4: (typeof s.idea === 'string' ? s.idea.trim().length : 0) > 10,
       5: s.flow.length >= 3,
       6: s.parts.length >= 2,
     }[s.step] ?? true;
@@ -492,10 +500,6 @@ export default function App() {
     if (s.step === 2) return 'Pick a sub-problem above or write at least 4 characters.';
     if (s.step === 3) return 'Finish Stage 1 → Plot Twist to unlock your Empathy Profile.';
     if (s.step === 4) {
-      const needChip = !Array.isArray(s.chips) || s.chips.length === 0;
-      const needIdea = (typeof s.idea === 'string' ? s.idea.trim().length : 0) <= 10;
-      if (needChip && needIdea) return 'Pick at least 1 approach chip and describe your idea (10+ chars).';
-      if (needChip) return 'Pick at least 1 approach chip above (e.g. IoT Sensors, Mobile App) to unlock.';
       return 'Write a quick 1–2 line idea description (10+ characters) to unlock.';
     }
     if (s.step === 5) return 'Keep at least 3 stages in your plan.';
@@ -1329,13 +1333,13 @@ function S4({ s, set }) {
         </div>
       )}
 
-      {/* Approach chips + live unlock step indicator */}
+      {/* Approach chips (optional tags to sharpen feedback) */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className={chipsList.length ? 'text-emerald-400' : 'text-amber-300 font-medium'}>
-          {chipsList.length ? `✓ ${chipsList.length} approach${chipsList.length === 1 ? '' : 'es'} picked` : '1. Pick at least 1 approach chip below'}
+        <span className="text-mut">
+          {chipsList.length ? `✓ ${chipsList.length} approach${chipsList.length === 1 ? '' : 'es'} selected` : 'Optional: pick approaches that fit'}
         </span>
-        <span className={ideaText.trim().length > 10 ? 'text-emerald-400' : 'text-mut'}>
-          {ideaText.trim().length > 10 ? '✓ Idea ready' : '2. Describe your idea (10+ chars)'}
+        <span className={ideaText.trim().length > 10 ? 'text-emerald-400' : 'text-amber-300 font-medium'}>
+          {ideaText.trim().length > 10 ? '✓ Idea ready' : 'Write 10+ characters below to unlock'}
         </span>
       </div>
       <div className="mb-5 flex flex-wrap gap-2">
@@ -1366,33 +1370,6 @@ function S4({ s, set }) {
         className="w-full rounded-2xl border border-white/[0.1] bg-surf/85 p-5 text-base leading-relaxed outline-none transition placeholder:text-mut/55 focus:border-acc/60"
       />
 
-      {/* Quick Ideathon Brainstorm Sparks (think-twice constraints) */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wider text-mut">Think twice:</span>
-        {[
-          { label: 'Offline-first', text: 'Works offline with SMS/buzzer fallback when signal drops.' },
-          { label: 'No English needed', text: 'Uses voice/color LEDs so first-time users need zero English menus.' },
-          { label: 'Under ₹1,500', text: 'Built with frugal ESP32 hardware under ₹1,500 so it actually scales.' },
-        ].map((sp) => (
-          <button
-            key={sp.label}
-            type="button"
-            onClick={() => {
-              sfx.click(s.sound);
-              if (ideaText.includes(sp.text)) return;
-              set({
-                idea: ideaText.trim() ? `${ideaText.trim()} ${sp.text}` : `${s.sub}: ${sp.text}`,
-                chips: chipsList.length ? chipsList : ['IoT Sensors'],
-                mentor: null,
-              });
-            }}
-            className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] text-tx/80 transition hover:border-acc/50 hover:text-acc"
-          >
-            + {sp.label}
-          </button>
-        ))}
-      </div>
-
       {cliches.length > 0 && (
         <div className="mt-3 flex items-center gap-2 text-xs text-amber-300">
           <L.AlertCircle size={14} className="shrink-0" />
@@ -1413,7 +1390,7 @@ function S4({ s, set }) {
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <button
-            disabled={busy || !chipsList.length || ideaText.trim().length <= 10}
+            disabled={busy || ideaText.trim().length <= 10}
             onClick={ask}
             className={`${btn} sheen-btn flex items-center gap-2 bg-acc text-ink shadow-[0_8px_28px_rgba(245,158,11,0.28)] hover:brightness-110`}
           >
@@ -1565,36 +1542,55 @@ function S5({ s, set }) {
         </Reorder.Group>
       </div>
 
-      <div className="mt-6 flex flex-wrap gap-3">
-        <button
-          onClick={() => {
-            sfx.snap(s.sound);
-            set({ flow: [...s.flow, { id: 'f' + Date.now(), t: 'New stage', d: 'What happens here?' }] });
-          }}
-          className={`${btn} flex items-center gap-2 border border-white/[0.12] hover:border-acc/50 hover:text-acc`}
-        >
-          <L.Plus size={15} />
-          Add stage
-        </button>
-        <button
-          onClick={() => {
-            sfx.snap(s.sound);
-            set({
-              flow: [
-                ...s.flow,
-                {
-                  id: 'fb_' + Date.now(),
-                  t: 'Backup if it fails',
-                  d: 'What happens if power cuts, Wi-Fi dies, or a sensor jams?',
-                },
-              ],
-            });
-          }}
-          className={`${btn} flex items-center gap-2 border border-amber-400/30 bg-amber-400/[0.06] text-amber-200 hover:border-acc/60`}
-        >
-          <L.ShieldAlert size={15} />
-          Add failure backup
-        </button>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        {(() => {
+          const MAX_STAGES = 8;
+          const atMax = s.flow.length >= MAX_STAGES;
+          const hasBackup = s.flow.some((f) => f.isBackup || f.t.toLowerCase().includes('backup'));
+          return (
+            <>
+              <button
+                disabled={atMax}
+                onClick={() => {
+                  sfx.snap(s.sound);
+                  set({ flow: [...s.flow, { id: 'f' + Date.now(), t: 'New stage', d: 'What happens here?' }] });
+                }}
+                className={`${btn} flex items-center gap-2 border border-white/[0.12] hover:border-acc/50 hover:text-acc`}
+              >
+                <L.Plus size={15} />
+                {atMax ? `Max ${MAX_STAGES} stages` : 'Add stage'}
+              </button>
+              <button
+                disabled={hasBackup || atMax}
+                onClick={() => {
+                  sfx.snap(s.sound);
+                  set({
+                    flow: [
+                      ...s.flow,
+                      {
+                        id: 'fb_' + Date.now(),
+                        isBackup: true,
+                        t: 'Backup if it fails',
+                        d: 'What happens if power cuts, Wi-Fi dies, or a sensor jams?',
+                      },
+                    ],
+                  });
+                }}
+                className={`${btn} flex items-center gap-2 border ${
+                  hasBackup
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-400/30 bg-amber-400/[0.06] text-amber-200 hover:border-acc/60'
+                }`}
+              >
+                {hasBackup ? <L.Check size={15} /> : <L.ShieldAlert size={15} />}
+                {hasBackup ? 'Failure backup added' : 'Add failure backup'}
+              </button>
+              <span className="ml-auto text-xs text-mut tabular-nums">
+                {s.flow.length} / {MAX_STAGES} stages
+              </span>
+            </>
+          );
+        })()}
       </div>
     </div>
   );
@@ -1605,104 +1601,42 @@ function S6({ s, set, catalog }) {
   return <ModularBuilder s={s} set={set} catalog={catalog} />;
 }
 
-/* STEP 7: Interactive 3D Prototype Studio (+ 2D Flow Toggle) */
+/* STEP 7: Animated Engineering Blueprint Canvas (+ 3D Model Toggle) */
 function S7({ s, set, go, catalog }) {
   const partMap = catalog?.map || PM;
-  const [mode, setMode] = useState('3d');
-  const [run, setRun] = useState(false);
-  const [speed, setSpeed] = useState(1);
-  const [act, setAct] = useState(null);
-  const [sel, setSel] = useState(null);
-  const [lastMsg, setLastMsg] = useState('Press Run Simulation to watch signals move through your prototype.');
-
+  const [mode, setMode] = useState('blueprint');
   const issues = useMemo(() => diagnoseCanvas(s.parts, s.fixes, partMap), [s.parts, s.fixes, partMap]);
-  const cols = CATS.map((_, ci) => s.parts.map((i) => partMap[i]).filter((p) => p && p.cat === ci));
-  const nodes = cols.flatMap((c, ci) =>
-    c.map((p, k) => ({ ...p, x: 12.5 + ci * 25, y: 18 + ((k + 1) / (c.length + 1)) * 72 }))
-  );
-
-  const edges = [];
-  let prev = null;
-  [0, 1, 2].forEach((ci) => {
-    const cur = nodes.filter((n) => n.cat === ci);
-    if (!cur.length) return;
-    if (prev) {
-      for (let k = 0; k < Math.max(prev.length, cur.length); k++) {
-        edges.push([prev[k % prev.length], cur[k % cur.length]]);
-      }
-    }
-    prev = cur;
-  });
-
-  const nodesRef = useRef(nodes);
-  nodesRef.current = nodes;
-
-  useEffect(() => {
-    if (mode !== '2d' || !run || !nodesRef.current.length) {
-      setAct(null);
-      return;
-    }
-    let i = 0;
-    const ms = speed === 2 ? 520 : 1000;
-    const t = setInterval(() => {
-      const list = nodesRef.current;
-      if (!list.length) return;
-      const n = list[i % list.length];
-      setAct(n.id);
-      sfx.tick(s.sound);
-      setLastMsg(MSG[n.cat](n.name));
-      i++;
-    }, ms);
-    return () => clearInterval(t);
-  }, [mode, run, speed, s.sound]);
-
-  const activePart = sel ? partMap[sel] : null;
 
   return (
     <div>
       <HeaderText
-        t="Build your 3D prototype"
-        sub="Your digital replacement for cardboard & glue. Orbit, explode, customize finishes, wire up parts, and watch signals flow."
+        t={mode === 'blueprint' ? 'Implementation blueprint' : '3D prototype studio'}
+        sub={mode === 'blueprint' ? 'Drag components, connect live wires, cut power or trigger sensor spikes, and verify your system.' : 'Orbit, explode, customize finishes, resize parts, and inspect your physical build.'}
         right={
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-full border border-white/10 bg-surf p-0.5 text-xs">
-              {[
-                ['3d', '3D Model'],
-                ['2d', '2D Flow'],
-              ].map(([id, label]) => (
-                <button
-                  key={id}
-                  onClick={() => {
-                    sfx.click(s.sound);
-                    setMode(id);
-                  }}
-                  className={`rounded-full px-3.5 py-1.5 font-medium transition ${mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'
-                    }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {mode === '2d' && (
+          <div className="flex rounded-full border border-white/10 bg-surf p-0.5 text-xs">
+            {[
+              ['blueprint', 'Blueprint'],
+              ['3d', '3D Model'],
+            ].map(([id, label]) => (
               <button
-                disabled={!nodes.length}
+                key={id}
                 onClick={() => {
-                  sfx.pop(s.sound);
-                  setRun(!run);
+                  sfx.click(s.sound);
+                  setMode(id);
                 }}
-                className={`${btn} sheen-btn flex items-center gap-2 ${run ? 'border border-acc text-acc' : 'bg-acc text-ink'
-                  }`}
+                className={`rounded-full px-3.5 py-1.5 font-medium transition ${mode === id ? 'bg-acc text-ink' : 'text-mut hover:text-tx'}`}
               >
-                {run ? <L.Square size={14} /> : <L.Play size={14} />}
-                {run ? 'Stop' : 'Run'}
+                {label}
               </button>
-            )}
+            ))}
           </div>
         }
       />
 
-      {mode === '3d' ? (
-        <div className="space-y-3">
+      {mode === 'blueprint' ? (
+        <BlueprintCanvas s={s} set={set} go={go} catalog={catalog} />
+      ) : (
+        <div className="space-y-3 pb-2">
           <Suspense
             fallback={
               <div className="grid h-[500px] place-items-center rounded-3xl border border-white/[0.08] bg-[#141418] text-sm text-mut">
@@ -1724,109 +1658,6 @@ function S7({ s, set, go, catalog }) {
             </div>
           )}
         </div>
-      ) : (
-        <>
-          <div
-            className={`${card} relative h-[480px] overflow-hidden rounded-3xl`}
-            style={{
-              backgroundImage: 'radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px)',
-              backgroundSize: '26px 26px',
-            }}
-          >
-            <div className="pointer-events-none absolute inset-x-0 top-5 grid grid-cols-4 px-4 text-center text-[11px] font-medium uppercase tracking-[0.14em] text-mut/60">
-              {LANE_LABELS.map((label) => (
-                <div key={label}>{label}</div>
-              ))}
-            </div>
-
-            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-              {edges.map(([a, b], i) => (
-                <g key={i}>
-                  <motion.line
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    strokeWidth="2"
-                    strokeDasharray="4 6"
-                    vectorEffect="non-scaling-stroke"
-                    stroke={run ? '#F59E0B' : 'rgba(255,255,255,.16)'}
-                    animate={run ? { strokeDashoffset: [0, -20] } : { strokeDashoffset: 0 }}
-                    transition={{ repeat: Infinity, duration: speed === 2 ? 0.45 : 0.85, ease: 'linear' }}
-                  />
-                  {run && (
-                    <motion.circle
-                      r="1.1"
-                      fill="#FBBF24"
-                      initial={{ cx: a.x, cy: a.y }}
-                      animate={{ cx: [a.x, b.x], cy: [a.y, b.y], opacity: [0.3, 1, 0.3] }}
-                      transition={{ repeat: Infinity, duration: speed === 2 ? 0.9 : 1.7, delay: (i * 0.22) % 1.2, ease: 'linear' }}
-                    />
-                  )}
-                </g>
-              ))}
-            </svg>
-
-            {nodes.map((n) => {
-              const isAct = run && act === n.id;
-              const isSel = sel === n.id;
-              return (
-                <motion.button
-                  key={n.id}
-                  onClick={() => {
-                    sfx.click(s.sound);
-                    setSel(isSel ? null : n.id);
-                  }}
-                  style={{ left: n.x + '%', top: n.y + '%', x: '-50%', y: '-50%' }}
-                  animate={{ scale: isAct ? 1.09 : isSel ? 1.05 : 1 }}
-                  className={`absolute z-10 w-36 rounded-2xl border px-3 py-3 text-center text-xs font-medium shadow-xl transition ${isSel
-                    ? 'border-acc bg-acc/15 text-tx'
-                    : isAct
-                      ? 'border-acc/80 bg-[#18181D] text-tx'
-                      : 'border-white/[0.12] bg-[#16161A]/95 text-tx/90 hover:border-acc/40'
-                    }`}
-                >
-                  {isAct && (
-                    <motion.span
-                      className="pointer-events-none absolute inset-0 rounded-2xl border border-acc"
-                      animate={{ opacity: [0.85, 0], scale: [1, 1.3] }}
-                      transition={{ repeat: Infinity, duration: 0.9 }}
-                    />
-                  )}
-                  <span className={`mx-auto mb-1.5 block h-1.5 w-1.5 rounded-full ${isAct ? 'bg-acc shadow-[0_0_8px_#F59E0B]' : 'bg-mut'}`} />
-                  {n.name}
-                </motion.button>
-              );
-            })}
-
-            {[0, 1, 3].map((ci) => {
-              if (nodes.some((n) => n.cat === ci)) return null;
-              return (
-                <button
-                  key={ci}
-                  onClick={() => go(6)}
-                  style={{ left: 12.5 + ci * 25 + '%', top: '52%', transform: 'translate(-50%, -50%)' }}
-                  className="absolute z-10 w-32 rounded-2xl border border-dashed border-amber-400/50 bg-ink/85 px-3 py-3.5 text-center text-[11px] text-amber-300 backdrop-blur transition hover:bg-amber-500/15"
-                >
-                  + Add {LANE_LABELS[ci]}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-surf/70 px-5 py-3.5 text-sm">
-            <div className="flex items-center gap-2.5 text-tx/90">
-              <span className={`h-2 w-2 rounded-full ${run ? 'bg-acc shadow-[0_0_10px_#F59E0B]' : 'bg-white/25'}`} />
-              <span>{activePart ? `${activePart.name} (${activePart.cost ? inr(activePart.cost) : 'Free'}) — ${activePart.desc}` : lastMsg}</span>
-            </div>
-            <button
-              onClick={() => setSpeed((x) => (x === 1 ? 2 : 1))}
-              className="rounded-full border border-white/10 px-2.5 py-0.5 text-xs text-mut hover:text-tx"
-            >
-              {speed}x
-            </button>
-          </div>
-        </>
       )}
     </div>
   );

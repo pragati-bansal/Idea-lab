@@ -134,14 +134,15 @@ export default async function handler(req, res) {
       ? ` Unlocked Step 3 design requirements the solution MUST address: ${requirements.join('; ')}. Explicitly call out in flaw if the student's idea ignores any of these requirements.`
       : '';
 
-    if (!domain || !sub || idea.length < 10 || chips.length === 0) {
-      return res.status(400).json({ error: 'Please select a topic, approach chip, and write your idea.' });
+    if (!domain || !sub || idea.length < 10) {
+      return res.status(400).json({ error: 'Please select a topic and write your idea.' });
     }
 
+    const chipText = chips.length ? chips.join(', ') : 'general';
     prompt =
       tone === 'roast'
-        ? `You are a sharp, witty, slightly blunt Shark Tank judge & senior engineering mentor in India roasting a 1st-year B.Tech student's idea (be playful, never cruel). Call out lazy tropes like "just build an app" or vague "AI" buzzwords. Domain: ${domain}. Problem: ${sub}. Core user pain: ${pain || 'unspecified'}.${hmwLine}${empLine}${reqLine} Approaches: ${chips.join(', ')}. Idea: ${idea}. Reply ONLY as JSON with string keys flaw, exists (name real Indian or global similar solutions), twist. Max 2 crisp sentences each.`
-        : `You are a kind, practical design mentor for a 1st-year engineering student in India. Domain: ${domain}. Problem: ${sub}. Core user pain: ${pain || 'unspecified'}.${hmwLine}${empLine}${reqLine} Approaches: ${chips.join(', ')}. Idea: ${idea}. Reply ONLY as JSON with string keys flaw, exists (name real Indian or global similar solutions), twist. Max 2 clear sentences each.`;
+        ? `You are a sharp, witty, slightly blunt Shark Tank judge & senior engineering mentor in India roasting a 1st-year B.Tech student's idea (be playful, never cruel). Call out lazy tropes like "just build an app" or vague "AI" buzzwords. Domain: ${domain}. Problem: ${sub}. Core user pain: ${pain || 'unspecified'}.${hmwLine}${empLine}${reqLine} Approaches: ${chipText}. Idea: ${idea}. Reply ONLY as JSON with string keys flaw, exists (name real Indian or global similar solutions), twist. Max 2 crisp sentences each.`
+        : `You are a kind, practical design mentor for a 1st-year engineering student in India. Domain: ${domain}. Problem: ${sub}. Core user pain: ${pain || 'unspecified'}.${hmwLine}${empLine}${reqLine} Approaches: ${chipText}. Idea: ${idea}. Reply ONLY as JSON with string keys flaw, exists (name real Indian or global similar solutions), twist. Max 2 clear sentences each.`;
   } else if (action === 'parts') {
     const goal = cleanStr(body.goal, 240);
     const existingNames = Array.isArray(body.existingNames)

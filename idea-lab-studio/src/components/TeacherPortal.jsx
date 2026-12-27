@@ -484,6 +484,67 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                         {!ws.parts.length && <span className="text-xs text-[#9A9890]">No parts added yet.</span>}
                       </div>
                     </div>
+
+                    {/* Read-only Blueprint Snapshot (exact team node positions & wires) */}
+                    {ws.blueprint?.nodes && Object.keys(ws.blueprint.nodes).length > 0 && (() => {
+                      const entries = Object.entries(ws.blueprint.nodes).filter(([id]) => cat.map[id]);
+                      if (!entries.length) return null;
+                      const xs = entries.map(([, p]) => p.x);
+                      const ys = entries.map(([, p]) => p.y);
+                      const minX = Math.min(...xs) - 24;
+                      const minY = Math.min(...ys) - 24;
+                      const maxX = Math.max(...xs) + 232;
+                      const maxY = Math.max(...ys) + 116;
+                      const diag = ws.blueprint.diagnostics;
+                      return (
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wider text-[#9A9890]">
+                            <span>Live Blueprint</span>
+                            {diag && (
+                              <span className="font-mono text-[10px] text-amber-400">
+                                {diag.readinessPct}% ready · {diag.powerOk ? 'Power OK' : 'No Power'} · {diag.dataPathOk ? 'Data OK' : 'Broken'}
+                              </span>
+                            )}
+                          </div>
+                          <svg
+                            viewBox={`${minX} ${minY} ${Math.max(300, maxX - minX)} ${Math.max(180, maxY - minY)}`}
+                            className="h-44 w-full rounded-2xl border border-white/[0.08] bg-[#0E0E10]"
+                          >
+                            {(ws.blueprint.wires || []).map((w) => {
+                              const a = ws.blueprint.nodes[w.from];
+                              const b = ws.blueprint.nodes[w.to];
+                              if (!a || !b) return null;
+                              const x1 = a.x + 208;
+                              const y1 = a.y + 46;
+                              const x2 = b.x;
+                              const y2 = b.y + 46;
+                              const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+                              return (
+                                <path
+                                  key={w.id}
+                                  d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
+                                  fill="none"
+                                  stroke={w.kind === 'power' ? '#F59E0B' : '#10B981'}
+                                  strokeWidth="2.5"
+                                  opacity="0.75"
+                                />
+                              );
+                            })}
+                            {entries.map(([id, pos]) => (
+                              <g key={id} transform={`translate(${pos.x}, ${pos.y})`}>
+                                <rect width="208" height="92" rx="12" fill="#16161A" stroke="#2E2E35" strokeWidth="2" />
+                                <text x="16" y="42" fill="#F4F3EE" fontSize="14" fontWeight="600">
+                                  {cat.map[id].name.slice(0, 20)}
+                                </text>
+                                <text x="16" y="66" fill="#9A9890" fontSize="11" fontFamily="monospace">
+                                  {cat.map[id].cost ? `₹${cat.map[id].cost}` : 'Free'}
+                                </text>
+                              </g>
+                            ))}
+                          </svg>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}

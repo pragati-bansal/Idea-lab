@@ -269,13 +269,56 @@ function buildPartMesh(id, finishHex, solarTex, partMeta = null) {
       break;
     }
     case 'ai': {
-      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshPhysicalMaterial({ color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.5, roughness: 0.12, metalness: 0.4, clearcoat: 1 })));
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.03, 12, 32), amberMat);
-      ring.rotation.x = Math.PI / 2.6;
-      g.add(ring);
+      // Sleek grounded AI Edge Compute chip module (replaces awkward floating diamond + ring)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.92), darkPcb);
+      g.add(base);
+      const heatsink = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.68), new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.3, metalness: 0.75 }));
+      heatsink.position.y = 0.12;
+      g.add(heatsink);
+      // Thin amber neural-core die plate
+      const die = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.32), new THREE.MeshPhysicalMaterial({ color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.55, roughness: 0.15, metalness: 0.4, clearcoat: 0.9 }));
+      die.position.y = 0.19;
+      g.add(die);
+      // Subtle heatsink fins
+      [-0.24, -0.12, 0.12, 0.24].forEach((z) => {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.03, 0.03), metalMat);
+        fin.position.set(0, 0.19, z);
+        g.add(fin);
+      });
+      // Corner gold pins
+      [[-0.36, -0.36], [0.36, -0.36], [-0.36, 0.36], [0.36, 0.36]].forEach(([x, z]) => {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.08, 8), new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.85, roughness: 0.2 }));
+        pin.position.set(x, 0.1, z);
+        g.add(pin);
+      });
       break;
     }
     default: {
+      const partName = String(partMeta?.name || id || '').toLowerCase();
+      if (/\b(fan|exhaust|cooler|blower|propeller|rotor)\b/.test(partName)) {
+        // Real 3D cooling fan housing + hub + 4 angled spinning blades
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 0.92), new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.45, metalness: 0.5 }));
+        g.add(frame);
+        const shroud = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.045, 10, 28), metalMat);
+        shroud.rotation.x = Math.PI / 2;
+        shroud.position.y = 0.11;
+        g.add(shroud);
+        const rotor = new THREE.Group();
+        rotor.position.y = 0.11;
+        rotor.userData.isFanRotor = true;
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 16), amberMat);
+        rotor.add(hub);
+        for (let i = 0; i < 4; i++) {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.11), finishMat);
+          const a = (i * Math.PI) / 2;
+          blade.position.set(Math.cos(a) * 0.19, 0, Math.sin(a) * 0.19);
+          blade.rotation.y = -a;
+          blade.rotation.x = 0.35;
+          rotor.add(blade);
+        }
+        g.add(rotor);
+        break;
+      }
       const roleColor =
         partMeta?.role === 'Source' ? '#38bdf8' :
         partMeta?.role === 'Processor' ? '#0f766e' :
@@ -385,7 +428,7 @@ function getBasePositions(parts, chassis, partMap = PM) {
     else map[id] = new THREE.Vector3((i - (brains.length - 1) / 2) * 0.55, elev + 0.05, -0.1);
   });
   clouds.forEach((id, i) => {
-    map[id] = new THREE.Vector3(id === 'ai' ? -2.35 : 2.45 + i * 0.2, elev + 0.95 + i * 0.35, -0.15);
+    map[id] = new THREE.Vector3(id === 'ai' ? -1.15 : 2.15 + i * 0.2, id === 'ai' ? elev + 0.08 : elev + 0.65 + i * 0.3, id === 'ai' ? -0.15 : -0.15);
   });
   housing.forEach((id) => {
     if (id === 'box') map[id] = new THREE.Vector3(0, elev + 0.42, 0);
@@ -431,6 +474,8 @@ export default function Prototype3D({ s, set, catalog }) {
   const sceneTheme = s.sceneTheme || 'grid';
   const themeObj = SCENE_THEMES.find((t) => t.id === sceneTheme) || SCENE_THEMES[0];
   const offsets = s.partOffsets || {};
+  const partScales = s.partScales && typeof s.partScales === 'object' ? s.partScales : {};
+  const showWires = s.showWires !== false;
   const sceneObjects = Array.isArray(s.sceneObjects) ? s.sceneObjects : [];
   const finishObj = FINISHES.find((f) => f.id === finish) || FINISHES[0];
 
@@ -544,6 +589,8 @@ export default function Prototype3D({ s, set, catalog }) {
         const off = offsets[id] || [0, 0, 0];
         const home = new THREE.Vector3(bp.x + off[0], bp.y + off[1], bp.z + off[2]);
         mesh.position.copy(home);
+        const sc = Math.max(0.4, Math.min(3, Number(partScales[id]) || 1));
+        mesh.scale.setScalar(sc);
         mesh.userData = { partId: id, home, basePos: bp };
         partNodes[id] = mesh;
         assembly.add(mesh);
@@ -580,31 +627,34 @@ export default function Prototype3D({ s, set, catalog }) {
         scene.add(mesh);
       });
 
-      // Flowing 3D wires & energy packets between hardware parts
+      // Flowing 3D wires & energy packets between hardware parts (toggleable; skips mechanical parts like fan/pump)
       const packetMeshes = [];
-      const sensors = validParts.filter((id) => partMap[id]?.cat === 0);
-      const brains = validParts.filter((id) => partMap[id]?.cat === 1);
-      const clouds = validParts.filter((id) => partMap[id]?.cat === 2);
+      const isMechanical = (id) => /\b(fan|exhaust|cooler|blower|propeller|rotor|pump|valve|hinge|wheel)\b/i.test(partMap[id]?.name || '');
+      if (showWires) {
+        const sensors = validParts.filter((id) => partMap[id]?.cat === 0 && !isMechanical(id));
+        const brains = validParts.filter((id) => partMap[id]?.cat === 1 && !isMechanical(id));
+        const clouds = validParts.filter((id) => partMap[id]?.cat === 2 && !isMechanical(id));
 
-      const addLink = (aId, bId, color = '#f59e0b') => {
-        if (!partNodes[aId] || !partNodes[bId]) return;
-        const p1 = partNodes[aId].position.clone();
-        const p2 = partNodes[bId].position.clone();
-        const mid = p1.clone().lerp(p2, 0.5);
-        mid.y += 0.45;
-        const curve = new THREE.CatmullRomCurve3([p1, mid, p2]);
-        assembly.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.022, 8, false), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.28, roughness: 0.4 })));
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 12), new THREE.MeshBasicMaterial({ color: color === '#10b981' ? '#6ee7b7' : '#fde68a' }));
-        dot.visible = false;
-        assembly.add(dot);
-        packetMeshes.push({ mesh: dot, curve, offset: Math.random() });
-      };
+        const addLink = (aId, bId, color = '#f59e0b') => {
+          if (!partNodes[aId] || !partNodes[bId]) return;
+          const p1 = partNodes[aId].position.clone();
+          const p2 = partNodes[bId].position.clone();
+          const mid = p1.clone().lerp(p2, 0.5);
+          mid.y += 0.45;
+          const curve = new THREE.CatmullRomCurve3([p1, mid, p2]);
+          assembly.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.022, 8, false), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.28, roughness: 0.4 })));
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 12), new THREE.MeshBasicMaterial({ color: color === '#10b981' ? '#6ee7b7' : '#fde68a' }));
+          dot.visible = false;
+          assembly.add(dot);
+          packetMeshes.push({ mesh: dot, curve, offset: Math.random() });
+        };
 
-      const primaryBrain = brains.find((id) => ['esp', 'uno', 'rpi'].includes(id)) || brains[0];
-      if (primaryBrain) {
-        sensors.forEach((sid) => addLink(sid, primaryBrain, '#f59e0b'));
-        brains.filter((b) => b !== primaryBrain).forEach((bid) => addLink(bid, primaryBrain, '#38bdf8'));
-        clouds.forEach((cid) => addLink(primaryBrain, cid, '#10b981'));
+        const primaryBrain = brains.find((id) => ['esp', 'uno', 'rpi'].includes(id)) || brains[0];
+        if (primaryBrain) {
+          sensors.forEach((sid) => addLink(sid, primaryBrain, '#f59e0b'));
+          brains.filter((b) => b !== primaryBrain).forEach((bid) => addLink(bid, primaryBrain, '#38bdf8'));
+          clouds.forEach((cid) => addLink(primaryBrain, cid, '#10b981'));
+        }
       }
 
       // Subtle floor ring marking the picked-up / selected object
@@ -825,8 +875,10 @@ export default function Prototype3D({ s, set, catalog }) {
           if (dir.lengthSq() < 0.01) dir.set(0, 1, 0);
           dir.normalize();
           const target = isExp ? home.clone().addScaledVector(dir, cat === 3 ? 1.55 : 0.95) : home.clone();
-          if (cat === 2) target.y += Math.sin(t * 1.8 + home.x) * 0.08;
-          if (id === 'ai') obj.rotation.y += dt * 0.9;
+          if (cat === 2 && id !== 'ai') target.y += Math.sin(t * 1.8 + home.x) * 0.08;
+          obj.traverse((child) => {
+            if (child.userData?.isFanRotor) child.rotation.y += dt * (isRun ? 8.5 : 1.6);
+          });
           obj.position.lerp(target, 0.08);
         });
 
@@ -872,6 +924,8 @@ export default function Prototype3D({ s, set, catalog }) {
     finish,
     sceneTheme,
     JSON.stringify(offsets),
+    JSON.stringify(partScales),
+    showWires,
     JSON.stringify(sceneObjects),
     sceneKey,
   ]);
@@ -1174,6 +1228,13 @@ export default function Prototype3D({ s, set, catalog }) {
         {/* Right tools */}
         <div className="absolute right-4 top-4 flex flex-wrap justify-end gap-1.5">
           <button
+            onClick={() => { sfx.click(s.sound); set({ showWires: !showWires }); }}
+            title="Show or hide auto-connected wires between parts"
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${showWires ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/[0.12] bg-ink/75 text-mut hover:border-acc/50'}`}
+          >
+            {showWires ? 'Wires On' : 'Wires Off'}
+          </button>
+          <button
             onClick={() => { sfx.click(s.sound); setExploded((x) => !x); }}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${exploded ? 'border-acc bg-acc text-ink' : 'border-white/[0.12] bg-ink/75 text-tx/90 hover:border-acc/50'}`}
           >
@@ -1431,28 +1492,58 @@ export default function Prototype3D({ s, set, catalog }) {
         )}
 
         {/* Selected Hardware Part Mini-Inspector */}
-        {selPart && (
-          <div className="absolute bottom-4 right-4 z-20 w-64 rounded-2xl border border-acc/40 bg-[#141418]/[0.94] p-3.5 text-xs backdrop-blur-xl">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-acc">{selPart.name}</span>
-              <span className="tabular-nums text-mut">{selPart.cost ? inr(selPart.cost) : 'Free'}</span>
-            </div>
-            <p className="mt-1 text-[11px] text-mut">{selPart.desc}</p>
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <Move size={12} className="mr-1 text-mut" />
-                <button onClick={() => nudgePart(0, -0.3)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowLeft size={11} /></button>
-                <button onClick={() => nudgePart(0, 0.3)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowRight size={11} /></button>
-                <button onClick={() => nudgePart(1, 0.25)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowUp size={11} /></button>
-                <button onClick={() => nudgePart(1, -0.25)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowDown size={11} /></button>
+        {selPart && (() => {
+          const curScale = Math.max(0.4, Math.min(3, Number(partScales[selPart.id]) || 1));
+          const setScale = (val) => {
+            set({ partScales: { ...partScales, [selPart.id]: Math.round(val * 10) / 10 } });
+          };
+          return (
+            <div className="absolute bottom-4 right-4 z-20 w-64 rounded-2xl border border-acc/40 bg-[#141418]/[0.94] p-3.5 text-xs backdrop-blur-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-acc">{selPart.name}</span>
+                <span className="tabular-nums text-mut">{selPart.cost ? inr(selPart.cost) : 'Free'}</span>
               </div>
-              <button onClick={deleteSelected} className="flex items-center gap-1 rounded px-2 py-1 text-red-300 hover:bg-red-500/15">
-                <Trash2 size={11} />
-                Remove
-              </button>
+              <p className="mt-1 text-[11px] text-mut">{selPart.desc}</p>
+
+              {/* Size control for ANY preset or custom component */}
+              <div className="mt-3">
+                <div className="mb-1 flex items-center justify-between text-[10px] text-mut">
+                  <span>Size</span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-acc">{curScale.toFixed(1)}×</span>
+                    {curScale !== 1 && (
+                      <button onClick={() => setScale(1)} className="underline hover:text-tx">Reset</button>
+                    )}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2.5"
+                  step="0.1"
+                  value={curScale}
+                  onChange={(e) => setScale(Number(e.target.value))}
+                  aria-label="Component size"
+                  className="w-full accent-amber-500"
+                />
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <Move size={12} className="mr-1 text-mut" />
+                  <button onClick={() => nudgePart(0, -0.3)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowLeft size={11} /></button>
+                  <button onClick={() => nudgePart(0, 0.3)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowRight size={11} /></button>
+                  <button onClick={() => nudgePart(1, 0.25)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowUp size={11} /></button>
+                  <button onClick={() => nudgePart(1, -0.25)} className="rounded bg-white/10 p-1 hover:bg-acc hover:text-ink"><ArrowDown size={11} /></button>
+                </div>
+                <button onClick={deleteSelected} className="flex items-center gap-1 rounded px-2 py-1 text-red-300 hover:bg-red-500/15">
+                  <Trash2 size={11} />
+                  Remove
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Live event bar */}

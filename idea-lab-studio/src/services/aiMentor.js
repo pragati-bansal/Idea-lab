@@ -160,7 +160,7 @@ export const defaultFlow = (s) => {
     {
       id: 'f4',
       t: 'Real impact',
-      d: s.pain ? `Fixes: ${s.pain.charAt(0).toLowerCase() + s.pain.slice(1)}.` : 'Saves time, money, or prevents harm.',
+      d: s.pain ? `Fixes: ${s.pain.trim().replace(/[.!?]+$/, '').charAt(0).toLowerCase() + s.pain.trim().replace(/[.!?]+$/, '').slice(1)}.` : 'Saves time, money, or prevents harm.',
     },
   ];
 };
