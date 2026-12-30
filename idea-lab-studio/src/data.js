@@ -321,7 +321,7 @@ if(tests[2][0]!=='pass')list.push('Put a prototype sensor inside a sealed IP65 b
 if(tests[3][0]!=='pass')list.push('Interview 5 real users who prefer Hindi/regional languages before freezing the UI.');
 if(sc.cost<55)list.push('Try swapping Raspberry Pi / expensive modules for ESP32 to trim prototype cost.');
 if(list.length<3)list.push('Run a 1-week supervised pilot on one hostel floor or campus block and log real failures.');
-if(list.length<3)list.push('Document wiring diagram, total ₹ BOM, and user feedback photos for IDEA Lab review.');
+if(list.length<3)list.push('Document wiring diagram, total ₹ BOM, and user feedback photos for faculty review.');
 if(list.length<3)list.push('Define one clear success metric (time saved, ₹ saved, or incidents prevented).');
 return list.slice(0,3);
 }

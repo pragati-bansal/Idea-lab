@@ -85,7 +85,7 @@ export function GoogleSignInModal({ open, onClose, onSuccess }) {
               <div>
                 <h2 className="font-display text-2xl">Continue with Google</h2>
                 <p className="mt-1 text-xs leading-relaxed text-mut">
-                  Sign in with your Google account so your IDEA Lab workspace and Pitch Card stay linked to your profile on this browser.
+                  Sign in with your Google account so your Gridwork workspace and Pitch Card stay linked to your profile on this browser.
                 </p>
               </div>
               <button

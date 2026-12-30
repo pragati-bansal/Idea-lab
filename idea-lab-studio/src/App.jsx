@@ -684,7 +684,7 @@ export default function App() {
                   <span className="grid h-8 w-8 place-items-center rounded-lg border border-acc/30 bg-acc/10 text-acc">
                     <L.Lightbulb size={15} />
                   </span>
-                  <span className="font-display text-[16px] tracking-tight sm:text-[17px]">IDEA Lab</span>
+                  <span className="font-display text-[16px] tracking-tight sm:text-[17px]">Gridwork</span>
                 </button>
 
                 {/* Sleek dot stepper (drops cleanly to compact row on phone, centered on tablet/desktop) */}
@@ -813,7 +813,7 @@ export default function App() {
                           onClick={async () => {
                             try {
                               await navigator.clipboard.writeText(
-                                `Join "${session.group?.name}" in IDEA Lab Studio\nRoom Code: ${session.room?.code}\nGroup PIN: ${session.group?.join_pin}`
+                                `Join "${session.group?.name}" in Gridwork\nRoom Code: ${session.room?.code}\nGroup PIN: ${session.group?.join_pin}`
                               );
                               sfx.chime(s.sound);
                               setInviteCopied(true);
@@ -1167,7 +1167,7 @@ function S1({ s, set, go }) {
         <VisualBanner
           src="/images/hero-lab.jpg"
           alt="Modern engineering makerspace desk"
-          eyebrow="AICTE IDEA Lab"
+          eyebrow="Gridwork"
           title="Ditch the cardboard. Build like a founder."
           subtitle="Pick a real problem, survive a field scenario, get roasted by an AI mentor, wire your system, and pitch a real prototype."
         >
@@ -2163,7 +2163,7 @@ function S10({ s, set, present, setPresent, catalog }) {
           <div className="absolute inset-0 bg-gradient-to-t from-[#16161A] via-[#16161A]/50 to-transparent" />
           <img
             src="/images/mentor-orb.jpg"
-            alt="IDEA Lab badge"
+            alt="Gridwork badge"
             className="animate-float-slow absolute bottom-4 right-8 h-12 w-12 rounded-full border border-acc/40 object-cover shadow-[0_0_24px_rgba(245,158,11,0.35)]"
           />
         </div>

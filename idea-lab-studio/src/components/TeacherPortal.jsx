@@ -157,7 +157,7 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. MIET IDEA Lab – Batch A"
+                  placeholder="e.g. Gridwork – Batch A"
                   className="mt-1 w-full rounded-xl border border-white/10 bg-[#0E0E10] px-4 py-2.5 text-sm outline-none focus:border-amber-500/60"
                 />
               </div>

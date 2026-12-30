@@ -314,7 +314,7 @@ export default function ModularBuilder({ s, set, catalog }) {
     sfx.click(s.sound);
     const payload = {
       version: 1,
-      project: s.title || s.sub || 'IDEA Lab Build',
+      project: s.title || s.sub || 'Gridwork Build',
       parts: s.parts,
       partQty: qtyMap,
       customParts,

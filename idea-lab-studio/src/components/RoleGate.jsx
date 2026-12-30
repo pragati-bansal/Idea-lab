@@ -1,6 +1,5 @@
 import { motion } from 'framer-motion';
 import { GraduationCap, Users, ArrowRight, Lightbulb, Compass } from 'lucide-react';
-import { HAS_SUPABASE } from '../services/classroomService';
 
 const EASE = [0.22, 1, 0.36, 1];
 
@@ -36,44 +35,20 @@ export default function RoleGate({ onPickTeacher, onPickStudent, onSoloPreview }
               <Lightbulb size={17} />
             </span>
             <div>
-              <div className="font-display text-lg leading-none">IDEA Lab Studio</div>
+              <div className="font-display text-lg leading-none">Gridwork</div>
               <div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-[#9A9890]">
                 Classroom Workbench
               </div>
             </div>
           </div>
-
-          <span
-            className={`rounded-full border px-3 py-1 text-[11px] font-medium ${
-              HAS_SUPABASE
-                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-                : 'border-amber-400/25 bg-amber-400/10 text-amber-300'
-            }`}
-            title={
-              HAS_SUPABASE
-                ? 'Connected to Supabase for multi-device classroom sync'
-                : 'Running in single-browser local mode. Add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in .env for live sync.'
-            }
-          >
-            {HAS_SUPABASE ? 'Live Sync Ready' : 'Local Preview Mode'}
-          </span>
         </header>
 
         {/* Center Gate */}
         <div className="flex flex-1 flex-col items-center justify-center py-14 text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.08, duration: 0.5, ease: EASE }}
-            className="mb-4 text-[11px] font-medium uppercase tracking-[0.2em] text-amber-400"
-          >
-            AICTE IDEA Lab · Live Workshop
-          </motion.div>
-
           <motion.h1
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.14, duration: 0.6, ease: EASE }}
+            transition={{ delay: 0.1, duration: 0.6, ease: EASE }}
             className="font-display max-w-2xl text-4xl leading-[1.08] sm:text-5xl md:text-6xl"
           >
             How would you like to join?

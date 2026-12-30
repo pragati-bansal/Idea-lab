@@ -13,7 +13,7 @@ class ErrorBoundary extends React.Component {
     return { error };
   }
   componentDidCatch(error, info) {
-    console.error('IDEA Lab Studio runtime error:', error, info);
+    console.error('Gridwork runtime error:', error, info);
   }
   render() {
     if (this.state.error) {
@@ -40,7 +40,7 @@ class ErrorBoundary extends React.Component {
             }}
           >
             <div style={{ color: '#F59E0B', fontWeight: 600, fontSize: '13px', marginBottom: '8px' }}>
-              IDEA Lab Studio — Recovery
+              Gridwork — Recovery
             </div>
             <h1 style={{ fontSize: '22px', margin: '0 0 10px' }}>Something hit a snag</h1>
             <pre
