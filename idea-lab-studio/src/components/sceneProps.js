@@ -9,14 +9,12 @@ export const SCENE_THEMES = [
 ];
 
 export const PROP_COLORS = [
-  { id: 'carbon', label: 'Carbon', hex: '#2f323b' },
-  { id: 'concrete', label: 'Concrete', hex: '#8b8f96' },
-  { id: 'amber', label: 'Amber', hex: '#e59a1a' },
-  { id: 'sage', label: 'Sage', hex: '#3e7a5a' },
-  { id: 'brick', label: 'Terracotta', hex: '#b4533c' },
-  { id: 'sky', label: 'Water', hex: '#2b7ea1' },
-  { id: 'sand', label: 'Warm Sand', hex: '#c2a878' },
-  { id: 'cream', label: 'Off-White', hex: '#d8d5cc' },
+  { id: 'carbon', label: 'Charcoal', hex: '#27272a' },
+  { id: 'concrete', label: 'Slate', hex: '#475569' },
+  { id: 'steel', label: 'Brushed Steel', hex: '#64748b' },
+  { id: 'amber', label: 'Warm Amber', hex: '#f59e0b' },
+  { id: 'sand', label: 'Warm Sand', hex: '#a89f8d' },
+  { id: 'cream', label: 'Off-White', hex: '#e4e2dc' },
 ];
 
 export const CUSTOM_SHAPES = [

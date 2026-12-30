@@ -445,19 +445,22 @@ export default function Prototype3D({ s, set, catalog }) {
   const mountRef = useRef(null);
   const stateRef = useRef({});
 
+  // Open Spatial Builder: every Step 6 component stays individually visible, movable & resizable (no forced sealed box!)
+  const [exploded, setExploded] = useState(false);
+  const [showProps, setShowProps] = useState(false);
+
   // Selection can be { type: 'part', id } or { type: 'obj', id }
   const [selected, setSelected] = useState(null);
   const [running, setRunning] = useState(false);
-  const [exploded, setExploded] = useState(false);
   const [autoSpin, setAutoSpin] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState('city');
+  const [drawerTab, setDrawerTab] = useState('parts');
   const [dragMode, setDragMode] = useState(false);
   const [snapGrid, setSnapGrid] = useState(true);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [webglError, setWebglError] = useState('');
   const [sceneKey, setSceneKey] = useState(0);
-  const [eventLog, setEventLog] = useState('Drag to orbit · Switch to Move mode (or drag items from + Build) to pick & drop');
+  const [eventLog, setEventLog] = useState('Open spatial canvas — click any module to move or resize it. Enclosures & props stay optional.');
 
   // Custom Shape draft inside drawer
   const [shapeDraft, setShapeDraft] = useState({
@@ -501,7 +504,7 @@ export default function Prototype3D({ s, set, catalog }) {
     setEventLog(`Created & dropped "${nm}" into your 3D model!`);
   };
 
-  const chassis = s.chassis || 'box';
+  const chassis = s.chassis || 'none';
   const finish = s.finish || 'carbon';
   const sceneTheme = s.sceneTheme || 'grid';
   const themeObj = SCENE_THEMES.find((t) => t.id === sceneTheme) || SCENE_THEMES[0];
@@ -568,7 +571,7 @@ export default function Prototype3D({ s, set, catalog }) {
       controls.minDistance = 2.8;
       controls.maxDistance = 24;
       controls.maxPolarAngle = Math.PI / 2 - 0.03;
-      controls.target.set(0, chassis === 'pole' ? 1.6 : 0.75, 0);
+      controls.target.set(0, chassis === 'pole' ? 1.5 : 0.75, 0);
 
       // Brighter 3-point editorial studio lighting so the hero model pops crisply
       scene.add(new THREE.HemisphereLight('#f4f3ee', '#262833', 1.25));
@@ -622,13 +625,12 @@ export default function Prototype3D({ s, set, catalog }) {
       const assembly = new THREE.Group();
       scene.add(assembly);
 
-      // Prototype chassis
-      assembly.add(buildChassis(chassis, finishObj.hex));
-
-      // Hardware parts
+      // Every Step 6 component stays individually visible & movable — chassis/enclosure is strictly optional!
       const safeParts = Array.isArray(s.parts) ? s.parts : [];
       const safeFixes = Array.isArray(s.fixes) ? s.fixes : [];
       const validParts = safeParts.filter((id) => partMap[id]);
+      if (chassis !== 'none') assembly.add(buildChassis(chassis, finishObj.hex));
+
       const basePos = getBasePositions(validParts, chassis, partMap);
       const partNodes = {};
 
@@ -645,7 +647,7 @@ export default function Prototype3D({ s, set, catalog }) {
         assembly.add(mesh);
       });
 
-      // Step 9 visual fix modules
+      // Step 9 visual fix modules remain visible as distinct add-ons
       if (safeFixes.includes('offline')) {
         const chip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.28), new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.85, roughness: 0.2 }));
         chip.position.set(0.85, chassis === 'pole' ? 2.02 : 0.48, 0.38);
@@ -657,26 +659,23 @@ export default function Prototype3D({ s, set, catalog }) {
         spk.position.set(0.95, chassis === 'pole' ? 1.85 : 0.28, 1.12);
         assembly.add(spk);
       }
-      if (safeFixes.includes('weather') && !partNodes.box && chassis !== 'none') {
-        const dome = new THREE.Mesh(new THREE.BoxGeometry(2.65, 1.1, 2.15), new THREE.MeshPhysicalMaterial({ color: '#dbeafe', transparent: true, opacity: 0.14, roughness: 0.12, depthWrite: false }));
-        dome.position.set(0, chassis === 'pole' ? 2.3 : 0.9, 0);
-        assembly.add(dome);
+
+      // World Props strictly optional (off by default unless user opens Build World / Shapes or toggles Show Props)
+      const sceneNodes = {};
+      if (showProps) {
+        sceneObjects.forEach((obj) => {
+          const mesh = buildSceneObjectMesh(obj);
+          const [px, py, pz] = obj.pos || [0, 0, 0];
+          const [sx, sy, sz] = obj.scale || [1, 1, 1];
+          mesh.position.set(px, py, pz);
+          mesh.scale.set(sx, sy, sz);
+          mesh.rotation.y = obj.rotY || 0;
+          sceneNodes[obj.id] = mesh;
+          scene.add(mesh);
+        });
       }
 
-      // User-placed 3D Custom Shapes, Smart City props & Farm props
-      const sceneNodes = {};
-      sceneObjects.forEach((obj) => {
-        const mesh = buildSceneObjectMesh(obj);
-        const [px, py, pz] = obj.pos || [0, 0, 0];
-        const [sx, sy, sz] = obj.scale || [1, 1, 1];
-        mesh.position.set(px, py, pz);
-        mesh.scale.set(sx, sy, sz);
-        mesh.rotation.y = obj.rotY || 0;
-        sceneNodes[obj.id] = mesh;
-        scene.add(mesh);
-      });
-
-      // Flowing 3D wires & energy packets between hardware parts (toggleable; skips mechanical parts like fan/pump)
+      // Flowing 3D wires between connected electronics (toggleable; skips mechanical parts)
       const packetMeshes = [];
       const isMechanical = (id) => /\b(fan|exhaust|cooler|blower|propeller|rotor|pump|valve|hinge|wheel)\b/i.test(partMap[id]?.name || '');
       if (showWires) {
@@ -856,7 +855,7 @@ export default function Prototype3D({ s, set, catalog }) {
           if (mode === 'top') camera.position.set(0.1, 13.5, 1.2);
           else if (mode === 'front') camera.position.set(0, 3.0, 11.5);
           else camera.position.set(7.2, 5.4, 8.8);
-          controls.target.set(0, chassis === 'pole' ? 1.6 : 0.75, 0);
+          controls.target.set(0, chassis === 'pole' ? 1.5 : 0.75, 0);
           controls.update();
         },
         projectDrop(clientX, clientY) {
@@ -931,8 +930,7 @@ export default function Prototype3D({ s, set, catalog }) {
           waveMat.opacity = (1 - idlePhase) * 0.12;
         }
 
-        // Subtle alive float on the whole prototype assembly
-        assembly.position.y = isExp ? Math.sin(t * 1.4) * 0.04 : Math.sin(t * 1.8) * 0.03;
+        assembly.position.y = isExp ? Math.sin(t * 1.4) * 0.03 : 0;
 
         Object.entries(partNodes).forEach(([id, obj]) => {
           const home = obj.userData.home;
@@ -992,6 +990,7 @@ export default function Prototype3D({ s, set, catalog }) {
     JSON.stringify(offsets),
     JSON.stringify(partScales),
     showWires,
+    showProps,
     JSON.stringify(sceneObjects),
     sceneKey,
   ]);
@@ -1291,11 +1290,11 @@ export default function Prototype3D({ s, set, catalog }) {
           </button>
         </div>
 
-        {/* Right tools */}
+        {/* Right tools: Wires, Spread, Spin, Snapshot (every module stays individually visible!) */}
         <div className="absolute right-4 top-4 flex flex-wrap justify-end gap-1.5">
           <button
             onClick={() => { sfx.click(s.sound); set({ showWires: !showWires }); }}
-            title="Show or hide auto-connected wires between parts"
+            title="Show or hide signal wires between electronics"
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${showWires ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/[0.12] bg-ink/75 text-mut hover:border-acc/50'}`}
           >
             {showWires ? 'Wires On' : 'Wires Off'}
@@ -1305,7 +1304,7 @@ export default function Prototype3D({ s, set, catalog }) {
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${exploded ? 'border-acc bg-acc text-ink' : 'border-white/[0.12] bg-ink/75 text-tx/90 hover:border-acc/50'}`}
           >
             <Layers size={13} />
-            Explode
+            {exploded ? 'Compact' : 'Spread'}
           </button>
           <button
             onClick={() => { sfx.click(s.sound); setAutoSpin((x) => !x); }}
@@ -1333,12 +1332,27 @@ export default function Prototype3D({ s, set, catalog }) {
             {running ? 'Stop' : 'Simulate'}
           </button>
           <button
-            onClick={() => { sfx.click(s.sound); setDrawerOpen((x) => !x); }}
+            onClick={() => {
+              sfx.click(s.sound);
+              setDrawerOpen((x) => {
+                const next = !x;
+                if (next) setShowProps(true);
+                return next;
+              });
+            }}
             className={`flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium backdrop-blur-md transition ${drawerOpen ? 'border-acc bg-acc text-ink' : 'border-white/15 bg-ink/85 text-tx hover:border-acc/50'}`}
           >
             <Plus size={13} />
             Build World / Shapes
           </button>
+          {sceneObjects.length > 0 && (
+            <button
+              onClick={() => { sfx.click(s.sound); setShowProps((p) => !p); }}
+              className={`rounded-full border px-3 py-2 text-[11px] backdrop-blur-md transition ${showProps ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/15 bg-ink/80 text-mut hover:text-tx'}`}
+            >
+              {showProps ? `Hide Props (${sceneObjects.length})` : `Show Props (${sceneObjects.length})`}
+            </button>
+          )}
         </div>
 
         {/* Interactive "+ Build World / Shapes" Drawer */}
@@ -1715,14 +1729,14 @@ export default function Prototype3D({ s, set, catalog }) {
         })()}
       </div>
 
-      {/* Live event bar */}
+      {/* Live event bar — sits cleanly above bottom dock clearance */}
       <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-surf/65 px-5 py-3 text-xs text-mut">
-        <span className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${running ? 'bg-acc shadow-[0_0_8px_#F59E0B]' : 'bg-white/25'}`} />
-          <span className="text-tx/85">{eventLog}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${running ? 'bg-acc shadow-[0_0_8px_#F59E0B]' : 'bg-white/25'}`} />
+          <span className="truncate text-tx/85">{eventLog}</span>
         </span>
         <span className="hidden whitespace-nowrap sm:inline">
-          {s.parts.length} parts · {sceneObjects.length} world props
+          {exploded ? 'Spread View' : 'Spatial Modules'} · {s.parts.length} parts{showProps && sceneObjects.length ? ` · ${sceneObjects.length} props` : ''}
         </span>
       </div>
     </div>

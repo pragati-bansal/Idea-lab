@@ -510,6 +510,12 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                             viewBox={`${minX} ${minY} ${Math.max(300, maxX - minX)} ${Math.max(180, maxY - minY)}`}
                             className="h-44 w-full rounded-2xl border border-white/[0.08] bg-[#0E0E10]"
                           >
+                            {(ws.blueprint.zones || []).map((z) => (
+                              <g key={z.id} transform={`translate(${z.x}, ${z.y})`}>
+                                <rect width={z.w || 256} height={z.h || 340} rx="12" fill="rgba(255,255,255,0.02)" stroke="#F59E0B" strokeDasharray="6 6" strokeOpacity="0.4" strokeWidth="1.5" />
+                                <text x="12" y="20" fill="#F59E0B" fontSize="10" fontFamily="monospace">{(z.label || 'Zone').toUpperCase()}</text>
+                              </g>
+                            ))}
                             {(ws.blueprint.wires || []).map((w) => {
                               const a = ws.blueprint.nodes[w.from];
                               const b = ws.blueprint.nodes[w.to];

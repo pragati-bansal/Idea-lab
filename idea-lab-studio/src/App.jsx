@@ -86,6 +86,7 @@ function loadProjectState(storageKey) {
     merged.partOffsets = merged.partOffsets && typeof merged.partOffsets === 'object' ? merged.partOffsets : {};
     merged.partScales = merged.partScales && typeof merged.partScales === 'object' ? merged.partScales : {};
     merged.showWires = merged.showWires !== false;
+    merged.assemblyMode = ['sealed', 'exploded', 'xray'].includes(merged.assemblyMode) ? merged.assemblyMode : 'sealed';
     merged.blueprint = merged.blueprint && typeof merged.blueprint === 'object' ? merged.blueprint : {};
     const liveMap = resolveCatalog(merged.customParts, merged.catalogEdits).map;
     merged.parts = Array.isArray(merged.parts) ? merged.parts.filter((id) => liveMap[id]) : [];
@@ -155,6 +156,7 @@ const init = {
   partOffsets: {},
   partScales: {},
   showWires: true,
+  assemblyMode: 'sealed',
   blueprint: {},
   snapshot3d: null,
   chaos: null,
@@ -1608,22 +1610,22 @@ function S7({ s, set, go, catalog }) {
   const issues = useMemo(() => diagnoseCanvas(s.parts, s.fixes, partMap), [s.parts, s.fixes, partMap]);
 
   return (
-    <div className="pb-12">
+    <div className="pb-24 pt-3">
       <div className="mb-6">
         <h1 className="font-display text-3xl leading-[1.12] md:text-[42px]">
           {mode === 'blueprint' ? 'Implementation blueprint' : '3D prototype studio'}
         </h1>
         <p className="mt-2 max-w-2xl text-[15px] text-mut">
           {mode === 'blueprint'
-            ? 'Drag components, connect live wires, cut power or trigger sensor spikes, and verify your system.'
-            : 'Orbit, zoom, add custom parts, resize, animate signals, and inspect your physical build.'}
+            ? 'Every Step 6 module stays separate — wire real signal paths, trigger faults, or switch to Spatial Layout to group zones.'
+            : 'Arrange, resize, and inspect every component individually in 3D. Enclosures and world props stay strictly optional.'}
         </p>
 
         {/* Big, bold unmistakable Blueprint / 3D Model switcher */}
         <div className="mt-5 grid max-w-xl grid-cols-2 gap-3 rounded-2xl border border-white/[0.1] bg-[#121216] p-1.5">
           {[
-            { id: 'blueprint', label: 'Blueprint', desc: 'Wire & simulate signals', Icon: L.Network },
-            { id: '3d', label: '3D Model', desc: 'Build & animate in 3D', Icon: L.Box },
+            { id: 'blueprint', label: 'Topology / Flow', desc: 'Wire, simulate & group modules', Icon: L.Network },
+            { id: '3d', label: '3D Spatial', desc: 'Arrange individual 3D modules', Icon: L.Box },
           ].map(({ id, label, desc, Icon }) => {
             const active = mode === id;
             return (

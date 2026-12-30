@@ -44,6 +44,8 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
   const parts = Array.isArray(s.parts) ? s.parts.filter((id) => partMap[id]) : [];
   const bp = s.blueprint && typeof s.blueprint === 'object' ? s.blueprint : {};
   const roleOverrides = bp.roleOverrides && typeof bp.roleOverrides === 'object' ? bp.roleOverrides : {};
+  const zones = Array.isArray(bp.zones) ? bp.zones : [];
+  const [canvasMode, setCanvasMode] = useState('flow'); // 'flow' (Signal / Flow) | 'spatial' (Spatial Layout zones)
 
   // Clean orphan nodes & wires immediately whenever Step 6 parts change
   const pruned = useMemo(
@@ -61,10 +63,26 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
         nodes,
         wires,
         notes,
+        zones,
         roleOverrides,
         ...patch,
       },
     });
+  };
+
+  const addZone = () => {
+    sfx.snap(s.sound);
+    const idx = zones.length + 1;
+    const z = {
+      id: 'z_' + Date.now(),
+      label: idx === 1 ? 'Field Unit' : idx === 2 ? 'Edge / Compute' : idx === 3 ? 'User / Cloud Side' : `Zone ${idx}`,
+      x: 40 + ((idx - 1) % 3) * 280,
+      y: 28,
+      w: 256,
+      h: 340,
+    };
+    commitBlueprint({ zones: [...zones, z] });
+    setEventLog(`Added spatial group "${z.label}" — drag modules inside or rename it.`);
   };
 
   useEffect(() => {
@@ -178,6 +196,13 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
       const x = Math.max(0, Math.round((pt.x - d.offX) / 20) * 20);
       const y = Math.max(0, Math.round((pt.y - d.offY) / 20) * 20);
       commitBlueprint({ nodes: { ...nodes, [d.id]: { x, y } } });
+      return;
+    }
+
+    if (d.kind === 'zone') {
+      const x = Math.max(0, Math.round((pt.x - d.offX) / 20) * 20);
+      const y = Math.max(0, Math.round((pt.y - d.offY) / 20) * 20);
+      commitBlueprint({ zones: zones.map((z) => (z.id === d.id ? { ...z, x, y } : z)) });
       return;
     }
 
@@ -312,21 +337,39 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
 
   return (
     <div className="space-y-3 pb-4">
-      {/* Crisp Inline System Diagnostics Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#242429] bg-[#121215] px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[11px]">
-          <span className={analysis.powerOk ? 'text-emerald-400' : 'text-red-400'}>
-            POWER: {analysis.powerOk ? 'OK' : 'CUT'}
-          </span>
-          <span className={analysis.dataPathOk ? 'text-emerald-400' : 'text-amber-400'}>
-            DATA: {analysis.dataPathOk ? 'OK' : 'BROKEN'}
-          </span>
-          <span className="text-tx/85">
-            ACTIVE: {analysis.activeCount}/{analysis.totalElec}
-          </span>
-          <span className="text-mut">
-            WIRES: {wires.length}
-          </span>
+      {/* Crisp Mode Switcher (Signal / Flow vs Spatial Layout) + Inline Diagnostics Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#242429] bg-[#121215] px-3.5 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex rounded-lg border border-white/10 bg-[#0E0E10] p-0.5 font-mono text-[10px]">
+            {[
+              ['flow', 'Signal / Flow'],
+              ['spatial', 'Spatial Layout'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => {
+                  sfx.click(s.sound);
+                  setCanvasMode(id);
+                  setEventLog(id === 'spatial' ? 'Spatial Layout — group, label & arrange modules freely for any domain.' : 'Signal / Flow — wire ports, trigger sensor spikes & check live diagnostics.');
+                }}
+                className={`rounded-md px-2.5 py-1 transition ${canvasMode === id ? 'bg-acc font-semibold text-ink' : 'text-mut hover:text-tx'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-[11px]">
+            <span className={analysis.powerOk ? 'text-emerald-400' : 'text-red-400'}>
+              POWER: {analysis.powerOk ? 'OK' : 'CUT'}
+            </span>
+            <span className={analysis.dataPathOk ? 'text-emerald-400' : 'text-amber-400'}>
+              DATA: {analysis.dataPathOk ? 'OK' : 'BROKEN'}
+            </span>
+            <span className="text-tx/85">
+              ACTIVE: {analysis.activeCount}/{analysis.totalElec}
+            </span>
+          </div>
         </div>
 
         {/* Clickable Diagnostic Issue Pills */}
@@ -380,8 +423,43 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
             }}
             className="absolute left-0 top-0"
           >
-            {/* SVG Wire Layer */}
-            <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width="1" height="1">
+            {/* Spatial Layout Zone Groups (freely label & group modules for any domain) */}
+            {zones.map((z) => (
+              <div
+                key={z.id}
+                style={{ left: z.x, top: z.y, width: z.w, height: z.h }}
+                className={`absolute rounded-xl border border-dashed bg-white/[0.015] ${canvasMode === 'spatial' ? 'border-acc/40' : 'border-white/[0.08] opacity-60'}`}
+              >
+                <div
+                  onPointerDown={(e) => {
+                    if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+                    e.stopPropagation();
+                    const pt = toWorld(e.clientX, e.clientY);
+                    dragRef.current = { kind: 'zone', id: z.id, offX: pt.x - z.x, offY: pt.y - z.y };
+                    stageRef.current?.setPointerCapture?.(e.pointerId);
+                  }}
+                  className="flex cursor-grab items-center justify-between gap-1 border-b border-white/[0.06] px-2.5 py-1.5 active:cursor-grabbing"
+                >
+                  <input
+                    value={z.label}
+                    onChange={(e) => commitBlueprint({ zones: zones.map((it) => (it.id === z.id ? { ...it, label: e.target.value.slice(0, 32) } : it)) })}
+                    className="min-w-0 flex-1 bg-transparent font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-acc outline-none"
+                  />
+                  {canvasMode === 'spatial' && (
+                    <button
+                      onClick={() => commitBlueprint({ zones: zones.filter((it) => it.id !== z.id) })}
+                      className="text-mut hover:text-red-300"
+                      title="Delete group"
+                    >
+                      <L.X size={11} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {/* SVG Wire Layer (full focus in Signal / Flow; softened in Spatial Layout) */}
+            <svg className={`pointer-events-none absolute left-0 top-0 overflow-visible transition-opacity ${canvasMode === 'spatial' ? 'opacity-25' : 'opacity-100'}`} width="1" height="1">
               {wires.map((w) => {
                 const a = nodes[w.from];
                 const b = nodes[w.to];
@@ -581,6 +659,7 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
             <span className="h-3.5 w-px bg-white/10" />
             <button onClick={() => setView({ x: 24, y: 24, z: 1 })} title="Reset view" className="rounded px-2 py-1 text-mut hover:bg-white/5 hover:text-tx">Reset</button>
             <button onClick={handleAutoLayout} title="Auto-layout nodes" className="rounded px-2 py-1 text-mut hover:bg-white/5 hover:text-acc">Layout</button>
+            <button onClick={addZone} title="Add custom group zone" className="rounded px-2 py-1 text-mut hover:bg-white/5 hover:text-acc">+ Zone</button>
             <button onClick={handleAutoWire} title="Auto-wire default signal path" className="rounded px-2 py-1 text-acc hover:bg-acc/10">Auto-Wire</button>
           </div>
 
