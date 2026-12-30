@@ -438,7 +438,9 @@ function getBasePositions(parts, chassis, partMap = PM) {
   return map;
 }
 
-export default function Prototype3D({ s, set, catalog }) {
+export default function Prototype3D({ s, set, catalog, variant = 'electrical' }) {
+  const isElec = variant === 'electrical';
+  const objectsKey = isElec ? 'elecObjects' : 'sceneObjects';
   const liveCat = catalog || resolveCatalog(s.customParts, s.catalogEdits);
   const partMap = liveCat.map;
   const allPartsList = liveCat.visible;
@@ -447,20 +449,37 @@ export default function Prototype3D({ s, set, catalog }) {
 
   // Open Spatial Builder: every Step 6 component stays individually visible, movable & resizable (no forced sealed box!)
   const [exploded, setExploded] = useState(false);
-  const [showProps, setShowProps] = useState(false);
+  const [showProps, setShowProps] = useState(true);
 
   // Selection can be { type: 'part', id } or { type: 'obj', id }
   const [selected, setSelected] = useState(null);
   const [running, setRunning] = useState(false);
   const [autoSpin, setAutoSpin] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState('parts');
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState(isElec ? 'parts' : 'shapes');
   const [dragMode, setDragMode] = useState(false);
   const [snapGrid, setSnapGrid] = useState(true);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [webglError, setWebglError] = useState('');
   const [sceneKey, setSceneKey] = useState(0);
-  const [eventLog, setEventLog] = useState('Open spatial canvas — click any module to move or resize it. Enclosures & props stay optional.');
+  const [eventLog, setEventLog] = useState(
+    isElec
+      ? 'Electrical 3D — add electronic parts, custom parts, or shapes around your build.'
+      : 'Creativity 3D — mix City, Farm, tyres, triangles, pentagons, cylinders & slabs.'
+  );
+
+  // Keep drawer tab valid when switching between Electrical and Creativity
+  useEffect(() => {
+    setSelected(null);
+    setDrawerTab(isElec ? 'parts' : 'shapes');
+    setDrawerOpen(true);
+    setShowProps(true);
+    setEventLog(
+      isElec
+        ? 'Electrical 3D — add electronic parts, custom parts, or shapes around your build.'
+        : 'Creativity 3D — mix City, Farm, tyres, triangles, pentagons, cylinders & slabs.'
+    );
+  }, [isElec]);
 
   // Custom Shape draft inside drawer
   const [shapeDraft, setShapeDraft] = useState({
@@ -511,7 +530,7 @@ export default function Prototype3D({ s, set, catalog }) {
   const offsets = s.partOffsets || {};
   const partScales = s.partScales && typeof s.partScales === 'object' ? s.partScales : {};
   const showWires = s.showWires !== false;
-  const sceneObjects = Array.isArray(s.sceneObjects) ? s.sceneObjects : [];
+  const sceneObjects = Array.isArray(s[objectsKey]) ? s[objectsKey] : [];
   const finishObj = FINISHES.find((f) => f.id === finish) || FINISHES[0];
 
   stateRef.current = {
@@ -524,6 +543,7 @@ export default function Prototype3D({ s, set, catalog }) {
     snapGrid,
     selected,
     sceneObjects,
+    objectsKey,
     offsets,
     set,
   };
@@ -608,61 +628,64 @@ export default function Prototype3D({ s, set, catalog }) {
       grid.position.y = 0.006;
       scene.add(grid);
 
-      // Subtle glowing amber centerpiece pedestal ring + expanding pulse wave
+      // Pedestal ring & electronics assembly ONLY in Electrical mode (Creativity mode stays a clean open world!)
       const pedestalMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.4 });
       const pedestalRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.025, 10, 64), pedestalMat);
       pedestalRing.rotation.x = Math.PI / 2;
       pedestalRing.position.y = 0.02;
+      pedestalRing.visible = isElec;
       scene.add(pedestalRing);
 
       const waveMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.0, side: THREE.DoubleSide });
       const radarWave = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.34, 64), waveMat);
       radarWave.rotation.x = -Math.PI / 2;
       radarWave.position.y = 0.03;
+      radarWave.visible = isElec;
       scene.add(radarWave);
 
       solarTex = makeSolarTexture();
       const assembly = new THREE.Group();
       scene.add(assembly);
 
-      // Every Step 6 component stays individually visible & movable — chassis/enclosure is strictly optional!
-      const safeParts = Array.isArray(s.parts) ? s.parts : [];
-      const safeFixes = Array.isArray(s.fixes) ? s.fixes : [];
-      const validParts = safeParts.filter((id) => partMap[id]);
-      if (chassis !== 'none') assembly.add(buildChassis(chassis, finishObj.hex));
-
-      const basePos = getBasePositions(validParts, chassis, partMap);
       const partNodes = {};
+      if (isElec) {
+        const safeParts = Array.isArray(s.parts) ? s.parts : [];
+        const safeFixes = Array.isArray(s.fixes) ? s.fixes : [];
+        const validParts = safeParts.filter((id) => partMap[id]);
+        if (chassis !== 'none') assembly.add(buildChassis(chassis, finishObj.hex));
 
-      validParts.forEach((id) => {
-        const mesh = buildPartMesh(id, finishObj.hex, solarTex, partMap[id]);
-        const bp = basePos[id] || new THREE.Vector3(0, 1, 0);
-        const off = offsets[id] || [0, 0, 0];
-        const home = new THREE.Vector3(bp.x + off[0], bp.y + off[1], bp.z + off[2]);
-        mesh.position.copy(home);
-        const sc = Math.max(0.4, Math.min(3, Number(partScales[id]) || 1));
-        mesh.scale.setScalar(sc);
-        mesh.userData = { partId: id, home, basePos: bp };
-        partNodes[id] = mesh;
-        assembly.add(mesh);
-      });
+        const basePos = getBasePositions(validParts, chassis, partMap);
 
-      // Step 9 visual fix modules remain visible as distinct add-ons
-      if (safeFixes.includes('offline')) {
-        const chip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.28), new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.85, roughness: 0.2 }));
-        chip.position.set(0.85, chassis === 'pole' ? 2.02 : 0.48, 0.38);
-        assembly.add(chip);
+        validParts.forEach((id) => {
+          const mesh = buildPartMesh(id, finishObj.hex, solarTex, partMap[id]);
+          const bp = basePos[id] || new THREE.Vector3(0, 1, 0);
+          const off = offsets[id] || [0, 0, 0];
+          const home = new THREE.Vector3(bp.x + off[0], bp.y + off[1], bp.z + off[2]);
+          mesh.position.copy(home);
+          const sc = Math.max(0.4, Math.min(3, Number(partScales[id]) || 1));
+          mesh.scale.setScalar(sc);
+          mesh.userData = { partId: id, home, basePos: bp };
+          partNodes[id] = mesh;
+          assembly.add(mesh);
+        });
+
+        // Step 9 visual fix modules remain visible as distinct add-ons
+        if (safeFixes.includes('offline')) {
+          const chip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.28), new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.85, roughness: 0.2 }));
+          chip.position.set(0.85, chassis === 'pole' ? 2.02 : 0.48, 0.38);
+          assembly.add(chip);
+        }
+        if (safeFixes.includes('voice')) {
+          const spk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 20), new THREE.MeshStandardMaterial({ color: '#10b981', metalness: 0.4, roughness: 0.4 }));
+          spk.rotation.x = Math.PI / 2;
+          spk.position.set(0.95, chassis === 'pole' ? 1.85 : 0.28, 1.12);
+          assembly.add(spk);
+        }
       }
-      if (safeFixes.includes('voice')) {
-        const spk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 20), new THREE.MeshStandardMaterial({ color: '#10b981', metalness: 0.4, roughness: 0.4 }));
-        spk.rotation.x = Math.PI / 2;
-        spk.position.set(0.95, chassis === 'pole' ? 1.85 : 0.28, 1.12);
-        assembly.add(spk);
-      }
 
-      // World Props strictly optional (off by default unless user opens Build World / Shapes or toggles Show Props)
+      // World Props / Custom Shapes (always visible in Creativity mode, toggleable in Electrical mode)
       const sceneNodes = {};
-      if (showProps) {
+      if (showProps || !isElec) {
         sceneObjects.forEach((obj) => {
           const mesh = buildSceneObjectMesh(obj);
           const [px, py, pz] = obj.pos || [0, 0, 0];
@@ -670,15 +693,17 @@ export default function Prototype3D({ s, set, catalog }) {
           mesh.position.set(px, py, pz);
           mesh.scale.set(sx, sy, sz);
           mesh.rotation.y = obj.rotY || 0;
+          mesh.rotation.x = obj.rotX || 0;
           sceneNodes[obj.id] = mesh;
           scene.add(mesh);
         });
       }
 
-      // Flowing 3D wires between connected electronics (toggleable; skips mechanical parts)
+      // Flowing 3D wires between connected electronics (Electrical mode only)
       const packetMeshes = [];
       const isMechanical = (id) => /\b(fan|exhaust|cooler|blower|propeller|rotor|pump|valve|hinge|wheel)\b/i.test(partMap[id]?.name || '');
-      if (showWires) {
+      if (isElec && showWires) {
+        const validParts = (Array.isArray(s.parts) ? s.parts : []).filter((id) => partMap[id]);
         const sensors = validParts.filter((id) => partMap[id]?.cat === 0 && !isMechanical(id));
         const brains = validParts.filter((id) => partMap[id]?.cat === 1 && !isMechanical(id));
         const clouds = validParts.filter((id) => partMap[id]?.cat === 2 && !isMechanical(id));
@@ -798,8 +823,9 @@ export default function Prototype3D({ s, set, catalog }) {
           const nz = snapVal(d.mesh.position.z);
           if (d.type === 'obj') {
             const curObjs = stateRef.current.sceneObjects || [];
+            const key = stateRef.current.objectsKey;
             stateRef.current.set({
-              sceneObjects: curObjs.map((o) =>
+              [key]: curObjs.map((o) =>
                 o.id === d.id ? { ...o, pos: [nx, o.pos[1], nz] } : o
               ),
             });
@@ -981,6 +1007,7 @@ export default function Prototype3D({ s, set, catalog }) {
       }
     };
   }, [
+    variant,
     (s.parts || []).join(','),
     (s.fixes || []).join(','),
     (s.customParts || []).length,
@@ -1012,28 +1039,40 @@ export default function Prototype3D({ s, set, catalog }) {
       rotY: 0,
       color: propDef.color || '#8b8f96',
     };
-    set({ sceneObjects: [...sceneObjects, obj] });
+    set({ [objectsKey]: [...sceneObjects, obj] });
     setSelected({ type: 'obj', id });
     setEventLog(`Dropped ${propDef.name} at (${pos[0]}, ${pos[2]}) — drag it anytime!`);
   };
 
-  const addCustomShape = (dropPos = null) => {
+  const addCustomShape = (dropPos = null, shapeOverride = null) => {
     sfx.chime(s.sound);
+    const chosenShape = shapeOverride || shapeDraft.shape;
     const id = 'shp_' + Date.now() + '_' + Math.floor(Math.random() * 999);
-    const pos = dropPos || [Math.round((Math.random() - 0.5) * 3 * 2) / 2, 0, 2.8];
+    const pos = dropPos || [Math.round((Math.random() - 0.5) * 3 * 2) / 2, 0, isElec ? 2.4 : 0];
+    const shName = CUSTOM_SHAPES.find((x) => x.id === chosenShape)?.name || 'Custom Shape';
+    const scale = shapeOverride && chosenShape === 'tyre'
+      ? [1, 1, 1]
+      : shapeOverride && chosenShape === 'tube'
+      ? [1, 1, 1]
+      : [shapeDraft.w, shapeDraft.h, shapeDraft.d];
     const obj = {
       id,
       kind: 'shape',
-      shape: shapeDraft.shape,
-      name: shapeDraft.name.trim() || 'Custom Shape',
+      shape: chosenShape,
+      name: shapeOverride
+        ? shName
+        : shapeDraft.name.trim() === 'Custom Block' || !shapeDraft.name.trim()
+        ? shName
+        : shapeDraft.name.trim(),
       pos,
-      scale: [shapeDraft.w, shapeDraft.h, shapeDraft.d],
+      scale,
       rotY: 0,
+      rotX: 0,
       color: shapeDraft.color,
     };
-    set({ sceneObjects: [...sceneObjects, obj] });
+    set({ [objectsKey]: [...sceneObjects, obj] });
     setSelected({ type: 'obj', id });
-    setEventLog(`Dropped "${obj.name}" (${obj.scale[0]}×${obj.scale[1]}×${obj.scale[2]}).`);
+    setEventLog(`Added "${obj.name}" — drag it or adjust Len / Hgt / Thick / Turn!`);
   };
 
   const startDragPayload = (e, payload) => {
@@ -1060,7 +1099,7 @@ export default function Prototype3D({ s, set, catalog }) {
       if (payload.kind === 'prop') {
         addProp(payload.item, pos);
       } else if (payload.kind === 'shape') {
-        addCustomShape(pos);
+        addCustomShape(pos, payload.shapeId || null);
       } else if (payload.kind === 'part' && partMap[payload.id]) {
         sfx.snap(s.sound);
         const already = s.parts.includes(payload.id);
@@ -1092,7 +1131,7 @@ export default function Prototype3D({ s, set, catalog }) {
       ...o,
       id: `dio_${key}_${Date.now()}_${i}`,
     }));
-    set({ sceneTheme: tpl.theme, sceneObjects: stamped });
+    set({ sceneTheme: tpl.theme, [objectsKey]: stamped });
     setDrawerOpen(false);
     setEventLog(`Loaded ${key === 'city' ? 'Smart City Block' : 'Smart Farm Setup'}! Click any item to customize.`);
   };
@@ -1100,7 +1139,7 @@ export default function Prototype3D({ s, set, catalog }) {
   const updateSelectedObj = (patch) => {
     if (!selected || selected.type !== 'obj') return;
     set({
-      sceneObjects: sceneObjects.map((o) => (o.id === selected.id ? { ...o, ...patch } : o)),
+      [objectsKey]: sceneObjects.map((o) => (o.id === selected.id ? { ...o, ...patch } : o)),
     });
   };
 
@@ -1125,7 +1164,7 @@ export default function Prototype3D({ s, set, catalog }) {
       name: orig.name,
       pos: [orig.pos[0] + 1.4, orig.pos[1], orig.pos[2] + 0.6],
     };
-    set({ sceneObjects: [...sceneObjects, copy] });
+    set({ [objectsKey]: [...sceneObjects, copy] });
     setSelected({ type: 'obj', id });
   };
 
@@ -1133,7 +1172,7 @@ export default function Prototype3D({ s, set, catalog }) {
     if (!selected) return;
     sfx.click(s.sound);
     if (selected.type === 'obj') {
-      set({ sceneObjects: sceneObjects.filter((o) => o.id !== selected.id) });
+      set({ [objectsKey]: sceneObjects.filter((o) => o.id !== selected.id) });
     } else {
       set({ parts: s.parts.filter((x) => x !== selected.id) });
     }
@@ -1145,7 +1184,7 @@ export default function Prototype3D({ s, set, catalog }) {
     if (!api) return;
     sfx.chime(s.sound);
     const dataUrl = api.snapshot();
-    set({ snapshot3d: dataUrl });
+    set(isElec ? { snapshotElec: dataUrl, snapshot3d: dataUrl } : { snapshot3d: dataUrl });
     setEventLog('Snapshot saved to Step 10 Pitch Card!');
     const a = document.createElement('a');
     a.href = dataUrl;
@@ -1178,40 +1217,42 @@ export default function Prototype3D({ s, set, catalog }) {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={chassis}
-            onChange={(e) => {
-              sfx.snap(s.sound);
-              set({ chassis: e.target.value });
-            }}
-            className="rounded-full border border-white/10 bg-surf px-3 py-1 text-xs text-tx outline-none"
-            title="Prototype base"
-          >
-            {CHASSIS_PRESETS.map((c) => (
-              <option key={c.id} value={c.id}>
-                Base: {c.name}
-              </option>
-            ))}
-          </select>
+        {isElec && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={chassis}
+              onChange={(e) => {
+                sfx.snap(s.sound);
+                set({ chassis: e.target.value });
+              }}
+              className="rounded-full border border-white/10 bg-surf px-3 py-1 text-xs text-tx outline-none"
+              title="Prototype base"
+            >
+              {CHASSIS_PRESETS.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Base: {c.name}
+                </option>
+              ))}
+            </select>
 
-          <div className="flex items-center gap-1.5">
-            {FINISHES.map((f) => (
-              <button
-                key={f.id}
-                onClick={() => {
-                  sfx.click(s.sound);
-                  set({ finish: f.id });
-                }}
-                title={f.name}
-                className={`h-5 w-5 rounded-full border-2 transition ${
-                  finish === f.id ? 'scale-110 border-acc' : 'border-white/20 opacity-80'
-                }`}
-                style={{ backgroundColor: f.hex }}
-              />
-            ))}
+            <div className="flex items-center gap-1.5">
+              {FINISHES.map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => {
+                    sfx.click(s.sound);
+                    set({ finish: f.id });
+                  }}
+                  title={f.name}
+                  className={`h-5 w-5 rounded-full border-2 transition ${
+                    finish === f.id ? 'scale-110 border-acc' : 'border-white/20 opacity-80'
+                  }`}
+                  style={{ backgroundColor: f.hex }}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* The 3D Viewport (supports direct drag-and-drop!) */}
@@ -1290,22 +1331,26 @@ export default function Prototype3D({ s, set, catalog }) {
           </button>
         </div>
 
-        {/* Right tools: Wires, Spread, Spin, Snapshot (every module stays individually visible!) */}
+        {/* Right tools */}
         <div className="absolute right-4 top-4 flex flex-wrap justify-end gap-1.5">
-          <button
-            onClick={() => { sfx.click(s.sound); set({ showWires: !showWires }); }}
-            title="Show or hide signal wires between electronics"
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${showWires ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/[0.12] bg-ink/75 text-mut hover:border-acc/50'}`}
-          >
-            {showWires ? 'Wires On' : 'Wires Off'}
-          </button>
-          <button
-            onClick={() => { sfx.click(s.sound); setExploded((x) => !x); }}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${exploded ? 'border-acc bg-acc text-ink' : 'border-white/[0.12] bg-ink/75 text-tx/90 hover:border-acc/50'}`}
-          >
-            <Layers size={13} />
-            {exploded ? 'Compact' : 'Spread'}
-          </button>
+          {isElec && (
+            <>
+              <button
+                onClick={() => { sfx.click(s.sound); set({ showWires: !showWires }); }}
+                title="Show or hide signal wires between electronics"
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${showWires ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/[0.12] bg-ink/75 text-mut hover:border-acc/50'}`}
+              >
+                {showWires ? 'Wires On' : 'Wires Off'}
+              </button>
+              <button
+                onClick={() => { sfx.click(s.sound); setExploded((x) => !x); }}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${exploded ? 'border-acc bg-acc text-ink' : 'border-white/[0.12] bg-ink/75 text-tx/90 hover:border-acc/50'}`}
+              >
+                <Layers size={13} />
+                {exploded ? 'Compact' : 'Spread'}
+              </button>
+            </>
+          )}
           <button
             onClick={() => { sfx.click(s.sound); setAutoSpin((x) => !x); }}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs backdrop-blur-md transition ${autoSpin ? 'border-acc bg-acc/20 text-acc' : 'border-white/[0.12] bg-ink/75 text-tx/90 hover:border-acc/50'}`}
@@ -1324,13 +1369,15 @@ export default function Prototype3D({ s, set, catalog }) {
 
         {/* Bottom-left triggers */}
         <div className="absolute bottom-4 left-4 flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => { sfx.pop(s.sound); setRunning((x) => !x); }}
-            className={`sheen-btn flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-lg transition ${running ? 'border border-acc bg-ink/90 text-acc' : 'bg-acc text-ink hover:brightness-110'}`}
-          >
-            {running ? <Square size={12} /> : <Play size={12} />}
-            {running ? 'Stop' : 'Simulate'}
-          </button>
+          {isElec && (
+            <button
+              onClick={() => { sfx.pop(s.sound); setRunning((x) => !x); }}
+              className={`sheen-btn flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-lg transition ${running ? 'border border-acc bg-ink/90 text-acc' : 'bg-acc text-ink hover:brightness-110'}`}
+            >
+              {running ? <Square size={12} /> : <Play size={12} />}
+              {running ? 'Stop' : 'Simulate'}
+            </button>
+          )}
           <button
             onClick={() => {
               sfx.click(s.sound);
@@ -1343,24 +1390,27 @@ export default function Prototype3D({ s, set, catalog }) {
             className={`flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium backdrop-blur-md transition ${drawerOpen ? 'border-acc bg-acc text-ink' : 'border-white/15 bg-ink/85 text-tx hover:border-acc/50'}`}
           >
             <Plus size={13} />
-            Build World / Shapes
+            {isElec ? 'Parts & Shapes' : 'City, Farm & Shapes'}
           </button>
-          {sceneObjects.length > 0 && (
+          {isElec && sceneObjects.length > 0 && (
             <button
               onClick={() => { sfx.click(s.sound); setShowProps((p) => !p); }}
               className={`rounded-full border px-3 py-2 text-[11px] backdrop-blur-md transition ${showProps ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/15 bg-ink/80 text-mut hover:text-tx'}`}
             >
-              {showProps ? `Hide Props (${sceneObjects.length})` : `Show Props (${sceneObjects.length})`}
+              {showProps ? `Hide Shapes (${sceneObjects.length})` : `Show Shapes (${sceneObjects.length})`}
             </button>
           )}
         </div>
 
-        {/* Interactive "+ Build World / Shapes" Drawer */}
+        {/* Interactive Drawer: Electrical = [Parts, Shapes] | Creativity = [City, Farm, Shapes] */}
         {drawerOpen && (
-          <div className="absolute bottom-16 left-4 z-20 max-h-[340px] w-[330px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418]/[0.96] p-4 shadow-2xl backdrop-blur-xl">
+          <div className="absolute bottom-16 left-4 z-20 max-h-[410px] w-[332px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418]/[0.96] p-4 shadow-2xl backdrop-blur-xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex gap-1 rounded-full bg-white/5 p-0.5 text-[11px]">
-                {[['city', 'City'], ['farm', 'Farm'], ['shapes', 'Shapes'], ['parts', 'Parts']].map(([id, label]) => (
+                {(isElec
+                  ? [['parts', 'Parts'], ['shapes', 'Shapes']]
+                  : [['city', 'City'], ['farm', 'Farm'], ['shapes', 'Shapes']]
+                ).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setDrawerTab(id)}
@@ -1422,46 +1472,77 @@ export default function Prototype3D({ s, set, catalog }) {
             )}
 
             {drawerTab === 'shapes' && (
-              <div className="space-y-3 text-xs">
-                <input
-                  value={shapeDraft.name}
-                  onChange={(e) => setShapeDraft({ ...shapeDraft, name: e.target.value })}
-                  placeholder="Shape name (e.g. Ramp, Water Tank)"
-                  className="w-full rounded-xl border border-white/10 bg-ink/80 px-3 py-1.5 outline-none focus:border-acc/50"
-                />
+              <div className="space-y-2.5 text-xs">
+                <div className="text-[10px] text-mut">
+                  Click any shape to drop it straight into 3D (or drag onto floor):
+                </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {CUSTOM_SHAPES.map((sh) => (
                     <button
                       key={sh.id}
-                      onClick={() => setShapeDraft({ ...shapeDraft, shape: sh.id })}
-                      className={`rounded-xl border px-2 py-1.5 text-left ${shapeDraft.shape === sh.id ? 'border-acc bg-acc/15 text-acc' : 'border-white/[0.08] text-mut'}`}
+                      draggable
+                      onDragStart={(e) => startDragPayload(e, { kind: 'shape', shapeId: sh.id })}
+                      onClick={() => {
+                        setShapeDraft({ ...shapeDraft, shape: sh.id });
+                        addCustomShape(null, sh.id);
+                      }}
+                      title="Click to drop straight into 3D or drag onto floor"
+                      className={`flex cursor-grab items-center justify-between rounded-xl border px-2.5 py-2 text-left transition active:cursor-grabbing ${
+                        shapeDraft.shape === sh.id
+                          ? 'border-acc bg-acc/15 text-acc'
+                          : 'border-white/[0.08] bg-white/[0.02] text-tx/90 hover:border-acc/50'
+                      }`}
                     >
-                      {sh.name}
+                      <span className="truncate">{sh.name}</span>
+                      <Plus size={11} className="shrink-0 text-acc" />
                     </button>
                   ))}
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="mr-0.5 text-[10px] text-mut">Color:</span>
+                  {PROP_COLORS.map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => setShapeDraft({ ...shapeDraft, color: c.hex })}
+                      title={c.label}
+                      className={`h-5 w-5 rounded-full border-2 ${shapeDraft.color === c.hex ? 'scale-110 border-tx' : 'border-transparent'}`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  ))}
+                </div>
                 <div className="grid grid-cols-3 gap-2">
-                  {[['w', 'Width'], ['h', 'Height'], ['d', 'Depth']].map(([k, lbl]) => (
+                  {[['w', 'Length'], ['h', 'Height'], ['d', 'Thick / W']].map(([k, lbl]) => (
                     <label key={k} className="block">
-                      <span className="text-[10px] text-mut">{lbl}: {shapeDraft[k]}</span>
-                      <input type="range" min="0.3" max="4" step="0.1" value={shapeDraft[k]} onChange={(e) => setShapeDraft({ ...shapeDraft, [k]: Number(e.target.value) })} className="w-full accent-amber-500" />
+                      <span className="text-[10px] text-mut">{lbl}: {shapeDraft[k].toFixed(1)}</span>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="5.5"
+                        step="0.05"
+                        value={shapeDraft[k]}
+                        onChange={(e) => setShapeDraft({ ...shapeDraft, [k]: Number(e.target.value) })}
+                        className="w-full accent-amber-500"
+                      />
                     </label>
                   ))}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PROP_COLORS.map((c) => (
-                    <button key={c.id} onClick={() => setShapeDraft({ ...shapeDraft, color: c.hex })} title={c.label} className={`h-5 w-5 rounded-full border-2 ${shapeDraft.color === c.hex ? 'border-tx scale-110' : 'border-transparent'}`} style={{ backgroundColor: c.hex }} />
-                  ))}
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={shapeDraft.name}
+                    onChange={(e) => setShapeDraft({ ...shapeDraft, name: e.target.value })}
+                    placeholder="Optional name..."
+                    className="min-w-0 flex-1 rounded-xl border border-white/10 bg-ink/80 px-2.5 py-1.5 text-[11px] outline-none focus:border-acc/50"
+                  />
+                  <button
+                    draggable
+                    onDragStart={(e) => startDragPayload(e, { kind: 'shape' })}
+                    onClick={() => addCustomShape()}
+                    className="shrink-0 cursor-grab rounded-full bg-acc px-3 py-1.5 text-[11px] font-semibold text-ink hover:brightness-110 active:cursor-grabbing"
+                    title="Drop with custom name & size"
+                  >
+                    + Drop
+                  </button>
                 </div>
-                <button
-                  draggable
-                  onDragStart={(e) => startDragPayload(e, { kind: 'shape' })}
-                  onClick={() => addCustomShape()}
-                  className="w-full cursor-grab rounded-full bg-acc py-2 font-medium text-ink hover:brightness-110 active:cursor-grabbing"
-                  title="Click to add or drag straight onto the 3D floor"
-                >
-                  + Drop Custom Shape into 3D
-                </button>
               </div>
             )}
 
@@ -1528,10 +1609,10 @@ export default function Prototype3D({ s, set, catalog }) {
 
             {sceneObjects.length > 0 && (
               <button
-                onClick={() => { sfx.click(s.sound); set({ sceneObjects: [] }); setSelected(null); }}
+                onClick={() => { sfx.click(s.sound); set({ [objectsKey]: [] }); setSelected(null); }}
                 className="mt-3 w-full border-t border-white/[0.08] pt-2.5 text-[11px] text-mut hover:text-red-300"
               >
-                Clear all placed props ({sceneObjects.length})
+                Clear all {isElec ? 'shapes' : 'placed items'} ({sceneObjects.length})
               </button>
             )}
           </div>
@@ -1564,16 +1645,16 @@ export default function Prototype3D({ s, set, catalog }) {
               </div>
             </div>
 
-            {/* Resize W / H / D */}
+            {/* Resize Length / Height / Thickness (super thin to extra thick/long/wide!) */}
             <div className="mb-2.5 grid grid-cols-3 gap-2">
-              {[[0, 'W'], [1, 'H'], [2, 'D']].map(([idx, lbl]) => (
+              {[[0, 'Len'], [1, 'Hgt'], [2, 'Thick']].map(([idx, lbl]) => (
                 <label key={lbl}>
-                  <span className="text-[10px] text-mut">{lbl} {(selObj.scale?.[idx] ?? 1).toFixed(1)}×</span>
+                  <span className="text-[10px] text-mut">{lbl} {(selObj.scale?.[idx] ?? 1).toFixed(2)}×</span>
                   <input
                     type="range"
-                    min="0.3"
-                    max="3.5"
-                    step="0.1"
+                    min="0.1"
+                    max="6"
+                    step="0.05"
                     value={selObj.scale?.[idx] ?? 1}
                     onChange={(e) => {
                       const next = [...(selObj.scale || [1, 1, 1])];
@@ -1584,6 +1665,34 @@ export default function Prototype3D({ s, set, catalog }) {
                   />
                 </label>
               ))}
+            </div>
+
+            {/* Smooth Rotation (Y + Tilt X) */}
+            <div className="mb-2.5 grid grid-cols-2 gap-2">
+              <label>
+                <span className="text-[10px] text-mut">Turn {Math.round(((selObj.rotY || 0) * 180) / Math.PI) % 360}°</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="360"
+                  step="5"
+                  value={Math.round((((selObj.rotY || 0) * 180) / Math.PI + 3600) % 360)}
+                  onChange={(e) => updateSelectedObj({ rotY: (Number(e.target.value) * Math.PI) / 180 })}
+                  className="w-full accent-amber-500"
+                />
+              </label>
+              <label>
+                <span className="text-[10px] text-mut">Tilt {Math.round(((selObj.rotX || 0) * 180) / Math.PI)}°</span>
+                <input
+                  type="range"
+                  min="-90"
+                  max="90"
+                  step="5"
+                  value={Math.round(((selObj.rotX || 0) * 180) / Math.PI)}
+                  onChange={(e) => updateSelectedObj({ rotX: (Number(e.target.value) * Math.PI) / 180 })}
+                  className="w-full accent-amber-500"
+                />
+              </label>
             </div>
 
             {/* Rotate + Colors */}
@@ -1736,7 +1845,9 @@ export default function Prototype3D({ s, set, catalog }) {
           <span className="truncate text-tx/85">{eventLog}</span>
         </span>
         <span className="hidden whitespace-nowrap sm:inline">
-          {exploded ? 'Spread View' : 'Spatial Modules'} · {s.parts.length} parts{showProps && sceneObjects.length ? ` · ${sceneObjects.length} props` : ''}
+          {isElec
+            ? `${exploded ? 'Spread View' : 'Electrical 3D'} · ${s.parts.length} parts${sceneObjects.length ? ` · ${sceneObjects.length} shapes` : ''}`
+            : `Creativity 3D · ${sceneObjects.length} placed item${sceneObjects.length === 1 ? '' : 's'}`}
         </span>
       </div>
     </div>

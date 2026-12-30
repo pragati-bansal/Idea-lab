@@ -82,6 +82,8 @@ function loadProjectState(storageKey) {
     merged.savedTemplates = Array.isArray(merged.savedTemplates) ? merged.savedTemplates : [];
     merged.partQty = merged.partQty && typeof merged.partQty === 'object' ? merged.partQty : {};
     merged.sceneObjects = Array.isArray(merged.sceneObjects) ? merged.sceneObjects : [];
+    merged.elecObjects = Array.isArray(merged.elecObjects) ? merged.elecObjects : [];
+    merged.workbenchMode = ['flow', 'electrical', 'creativity'].includes(merged.workbenchMode) ? merged.workbenchMode : 'flow';
     merged.sceneTheme = typeof merged.sceneTheme === 'string' ? merged.sceneTheme : 'grid';
     merged.partOffsets = merged.partOffsets && typeof merged.partOffsets === 'object' ? merged.partOffsets : {};
     merged.partScales = merged.partScales && typeof merged.partScales === 'object' ? merged.partScales : {};
@@ -153,11 +155,14 @@ const init = {
   finish: 'carbon',
   sceneTheme: 'grid',
   sceneObjects: [],
+  elecObjects: [],
   partOffsets: {},
   partScales: {},
   showWires: true,
   assemblyMode: 'sealed',
   blueprint: {},
+  workbenchMode: 'flow',
+  snapshotElec: null,
   snapshot3d: null,
   chaos: null,
   sound: false,
@@ -1603,30 +1608,62 @@ function S6({ s, set, catalog }) {
   return <ModularBuilder s={s} set={set} catalog={catalog} />;
 }
 
-/* STEP 7: Animated Engineering Blueprint Canvas (+ 3D Model Toggle) */
+/* STEP 7: 3-Mode Workbench (Flow · Electrical 3D · Creativity & World) */
 function S7({ s, set, go, catalog }) {
-  const partMap = catalog?.map || PM;
-  const [mode, setMode] = useState('blueprint');
-  const issues = useMemo(() => diagnoseCanvas(s.parts, s.fixes, partMap), [s.parts, s.fixes, partMap]);
+  const mode = ['flow', 'electrical', 'creativity'].includes(s.workbenchMode) ? s.workbenchMode : 'flow';
+  const setMode = (next) => set({ workbenchMode: next });
+  const flowDiag = s.blueprint?.diagnostics;
+  const elecCount = (Array.isArray(s.parts) ? s.parts.length : 0) + (Array.isArray(s.elecObjects) ? s.elecObjects.length : 0);
+  const worldCount = Array.isArray(s.sceneObjects) ? s.sceneObjects.length : 0;
+
+  const MODES = [
+    {
+      id: 'flow',
+      label: 'Flow',
+      desc: 'Signal & logic wiring',
+      Icon: L.Network,
+      badge: flowDiag?.totalElec ? `${flowDiag.readinessPct}%` : null,
+    },
+    {
+      id: 'electrical',
+      label: 'Electrical',
+      desc: '3D electronic parts & shapes',
+      Icon: L.Cpu,
+      badge: elecCount ? `${elecCount}` : null,
+    },
+    {
+      id: 'creativity',
+      label: 'Creativity & World',
+      desc: 'City, farm, tyres & shapes',
+      Icon: L.Shapes,
+      badge: worldCount ? `${worldCount}` : null,
+    },
+  ];
+
+  const meta = {
+    flow: {
+      title: 'Flow blueprint',
+      sub: 'Wire real signal and logic paths, trigger spikes, or group zones. Kept exactly as your system map.',
+    },
+    electrical: {
+      title: 'Electrical components',
+      sub: 'Place and inspect 3D electronic parts, add your own custom parts, and mix in shapes around your hardware.',
+    },
+    creativity: {
+      title: 'Creativity & world',
+      sub: 'Build vehicles, kiosks, or scenes using tyres, triangles, pentagons, cylinders, tubes, City & Farm objects — resize, thicken & recolor anything.',
+    },
+  }[mode];
 
   return (
-    <div className="pb-24 pt-3">
+    <div className="pb-28 pt-3">
       <div className="mb-6">
-        <h1 className="font-display text-3xl leading-[1.12] md:text-[42px]">
-          {mode === 'blueprint' ? 'Implementation blueprint' : '3D prototype studio'}
-        </h1>
-        <p className="mt-2 max-w-2xl text-[15px] text-mut">
-          {mode === 'blueprint'
-            ? 'Every Step 6 module stays separate — wire real signal paths, trigger faults, or switch to Spatial Layout to group zones.'
-            : 'Arrange, resize, and inspect every component individually in 3D. Enclosures and world props stay strictly optional.'}
-        </p>
+        <h1 className="font-display text-3xl leading-[1.12] md:text-[42px]">{meta.title}</h1>
+        <p className="mt-2 max-w-2xl text-[15px] text-mut">{meta.sub}</p>
 
-        {/* Big, bold unmistakable Blueprint / 3D Model switcher */}
-        <div className="mt-5 grid max-w-xl grid-cols-2 gap-3 rounded-2xl border border-white/[0.1] bg-[#121216] p-1.5">
-          {[
-            { id: 'blueprint', label: 'Topology / Flow', desc: 'Wire, simulate & group modules', Icon: L.Network },
-            { id: '3d', label: '3D Spatial', desc: 'Arrange individual 3D modules', Icon: L.Box },
-          ].map(({ id, label, desc, Icon }) => {
+        {/* Crisp 3-Column Mode Switcher — each layer stays completely separate */}
+        <div className="mt-5 grid max-w-2xl gap-2 rounded-2xl border border-white/[0.1] bg-[#121216] p-1.5 sm:grid-cols-3">
+          {MODES.map(({ id, label, desc, Icon, badge }) => {
             const active = mode === id;
             return (
               <button
@@ -1635,23 +1672,30 @@ function S7({ s, set, go, catalog }) {
                   sfx.snap(s.sound);
                   setMode(id);
                 }}
-                className={`relative flex items-center gap-3 rounded-xl px-4 py-3 text-left transition ${
+                className={`relative flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition ${
                   active ? 'text-ink' : 'text-tx/85 hover:bg-white/[0.04]'
                 }`}
               >
                 {active && (
                   <motion.span
-                    layoutId="s7-big-mode"
+                    layoutId="s7-workbench-mode"
                     transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                    className="absolute inset-0 rounded-xl bg-acc shadow-[0_6px_24px_rgba(245,158,11,0.3)]"
+                    className="absolute inset-0 rounded-xl bg-acc shadow-[0_6px_24px_rgba(245,158,11,0.28)]"
                   />
                 )}
-                <span className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${active ? 'bg-ink/15 text-ink' : 'bg-white/[0.06] text-acc'}`}>
-                  <Icon size={18} />
+                <span className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-lg ${active ? 'bg-ink/15 text-ink' : 'bg-white/[0.06] text-acc'}`}>
+                  <Icon size={16} />
                 </span>
-                <span className="relative min-w-0">
-                  <span className="block text-sm font-bold tracking-tight sm:text-base">{label}</span>
-                  <span className={`hidden text-[11px] sm:block ${active ? 'text-ink/75' : 'text-mut'}`}>{desc}</span>
+                <span className="relative min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-1.5">
+                    <span className="truncate text-sm font-bold tracking-tight">{label}</span>
+                    {badge && (
+                      <span className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${active ? 'bg-ink/15 text-ink' : 'bg-white/10 text-acc'}`}>
+                        {badge}
+                      </span>
+                    )}
+                  </span>
+                  <span className={`block truncate text-[10px] ${active ? 'text-ink/75' : 'text-mut'}`}>{desc}</span>
                 </span>
               </button>
             );
@@ -1659,31 +1703,21 @@ function S7({ s, set, go, catalog }) {
         </div>
       </div>
 
-      {mode === 'blueprint' ? (
+      {mode === 'flow' ? (
         <BlueprintCanvas s={s} set={set} go={go} catalog={catalog} />
       ) : (
-        <div className="space-y-3 pb-6">
-          <Suspense
-            fallback={
-              <div className="grid h-[500px] place-items-center rounded-3xl border border-white/[0.08] bg-[#141418] text-sm text-mut">
-                <div className="flex items-center gap-2.5">
-                  <L.Loader2 size={16} className="animate-spin text-acc" />
-                  Loading 3D Prototype Studio...
-                </div>
+        <Suspense
+          fallback={
+            <div className="grid h-[500px] place-items-center rounded-3xl border border-white/[0.08] bg-[#141418] text-sm text-mut">
+              <div className="flex items-center gap-2.5">
+                <L.Loader2 size={16} className="animate-spin text-acc" />
+                Loading {mode === 'electrical' ? 'Electrical 3D Studio' : 'Creativity & World Studio'}...
               </div>
-            }
-          >
-            <Prototype3D s={s} set={set} catalog={catalog} />
-          </Suspense>
-          {issues.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 bg-amber-400/[0.06] px-5 py-3 text-xs text-amber-200">
-              <span>Missing from your 3D build: {issues.map((it) => it.label).join(' · ')}</span>
-              <button onClick={() => go(6)} className="font-medium underline underline-offset-4">
-                Open Parts Picker
-              </button>
             </div>
-          )}
-        </div>
+          }
+        >
+          <Prototype3D key={mode} variant={mode} s={s} set={set} catalog={catalog} />
+        </Suspense>
       )}
     </div>
   );
@@ -1746,6 +1780,33 @@ function S8({ s, catalog }) {
             <span className="shrink-0 rounded-full border border-current/35 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider">
               {covered ? 'Solved ✓' : 'Add fix'}
             </span>
+          </div>
+        );
+      })()}
+
+      {/* Step 7 Workbench Mode Summary (Flow / Electrical / Creativity) */}
+      {(s.blueprint?.diagnostics || (s.elecObjects?.length > 0) || (s.sceneObjects?.length > 0)) && (() => {
+        const fd = s.blueprint?.diagnostics;
+        const elecShapes = Array.isArray(s.elecObjects) ? s.elecObjects.length : 0;
+        const worldItems = Array.isArray(s.sceneObjects) ? s.sceneObjects.length : 0;
+        return (
+          <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.08] bg-[#121215] px-4 py-3 text-[11px]">
+            <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-mut">Step 7:</span>
+            {fd && (
+              <span className={`rounded-full border px-2.5 py-0.5 font-mono ${fd.powerOk && fd.dataPathOk ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300' : 'border-amber-400/35 bg-amber-500/10 text-amber-300'}`}>
+                Flow {fd.readinessPct}%{!fd.powerOk ? ' · No Power' : !fd.dataPathOk ? ' · Broken Data' : ''}
+              </span>
+            )}
+            {(s.parts.length > 0 || elecShapes > 0) && (
+              <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-amber-200">
+                Electrical {s.parts.length}p{elecShapes ? ` + ${elecShapes} shapes` : ''}
+              </span>
+            )}
+            {worldItems > 0 && (
+              <span className="rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 font-mono text-tx/85">
+                World {worldItems} items
+              </span>
+            )}
           </div>
         );
       })()}
@@ -2010,11 +2071,47 @@ function S10({ s, set, present, setPresent, catalog }) {
 
         <p className="text-[15px] leading-relaxed text-tx/90">{s.idea}</p>
 
-        {s.snapshot3d && (
-          <div className="overflow-hidden rounded-2xl border border-white/[0.1] bg-[#101014]">
-            <img src={s.snapshot3d} alt="3D prototype snapshot" className="max-h-72 w-full object-contain" />
+        {(s.snapshot3d || s.snapshotElec) && (
+          <div className="grid gap-3">
+            {s.snapshot3d && (
+              <div className="overflow-hidden rounded-2xl border border-white/[0.1] bg-[#101014]">
+                <img src={s.snapshot3d} alt="3D prototype snapshot" className="max-h-72 w-full object-contain" />
+              </div>
+            )}
+            {s.snapshotElec && s.snapshotElec !== s.snapshot3d && (
+              <div className="overflow-hidden rounded-2xl border border-white/[0.1] bg-[#101014]">
+                <img src={s.snapshotElec} alt="Electrical 3D snapshot" className="max-h-72 w-full object-contain" />
+              </div>
+            )}
           </div>
         )}
+
+        {/* Step 7 Workbench Layers Summary */}
+        {(s.blueprint?.diagnostics || (s.elecObjects?.length > 0) || (s.sceneObjects?.length > 0)) && (() => {
+          const fd = s.blueprint?.diagnostics;
+          const elecShapes = Array.isArray(s.elecObjects) ? s.elecObjects.length : 0;
+          const worldItems = Array.isArray(s.sceneObjects) ? s.sceneObjects.length : 0;
+          return (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-mut">Workbench:</span>
+              {fd && (
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-1 font-mono text-[11px] text-amber-300">
+                  Flow · {fd.readinessPct}% ready
+                </span>
+              )}
+              {(s.parts.length > 0 || elecShapes > 0) && (
+                <span className="rounded-full border border-amber-500/25 bg-amber-500/[0.07] px-3 py-1 font-mono text-[11px] text-amber-200">
+                  Electrical · {s.parts.length} parts{elecShapes ? ` + ${elecShapes} shapes` : ''}
+                </span>
+              )}
+              {worldItems > 0 && (
+                <span className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-1 font-mono text-[11px] text-tx/85">
+                  Creativity &amp; World · {worldItems} items
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Glowing hardware flow */}
         <div className="flex items-center gap-2.5 overflow-x-auto py-1">

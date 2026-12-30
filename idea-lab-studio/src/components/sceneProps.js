@@ -12,17 +12,23 @@ export const PROP_COLORS = [
   { id: 'carbon', label: 'Charcoal', hex: '#27272a' },
   { id: 'concrete', label: 'Slate', hex: '#475569' },
   { id: 'steel', label: 'Brushed Steel', hex: '#64748b' },
-  { id: 'amber', label: 'Warm Amber', hex: '#f59e0b' },
   { id: 'sand', label: 'Warm Sand', hex: '#a89f8d' },
   { id: 'cream', label: 'Off-White', hex: '#e4e2dc' },
+  { id: 'amber', label: 'Warm Amber', hex: '#f59e0b' },
+  { id: 'sage', label: 'Sage Green', hex: '#3e7a5a' },
+  { id: 'sky', label: 'Sky Blue', hex: '#2b7ea1' },
+  { id: 'red', label: 'Signal Red', hex: '#b91c1c' },
 ];
 
 export const CUSTOM_SHAPES = [
-  { id: 'box', name: 'Box / Block' },
-  { id: 'cylinder', name: 'Cylinder / Tank' },
+  { id: 'tyre', name: 'Tyre / Wheel' },
+  { id: 'box', name: 'Square / Box' },
+  { id: 'triangle', name: 'Triangle / Wedge' },
+  { id: 'pentagon', name: 'Pentagon' },
+  { id: 'cylinder', name: 'Cylinder' },
+  { id: 'tube', name: 'Tube / Pipe' },
+  { id: 'plane', name: 'Flat Slab' },
   { id: 'sphere', name: 'Sphere / Dome' },
-  { id: 'cone', name: 'Cone / Roof' },
-  { id: 'plane', name: 'Flat Slab / Road' },
   { id: 'torus', name: 'Ring / Arch' },
 ];
 
@@ -95,6 +101,41 @@ export function buildSceneObjectMesh(obj) {
   if (obj.kind === 'shape') {
     let mesh;
     switch (obj.shape) {
+      case 'tyre': {
+        const wg = new THREE.Group();
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.34, 28), mat);
+        tire.rotation.x = Math.PI / 2;
+        wg.add(tire);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.37, 18), steelMat);
+        rim.rotation.x = Math.PI / 2;
+        wg.add(rim);
+        const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.41, 12), darkMat);
+        axle.rotation.x = Math.PI / 2;
+        wg.add(axle);
+        wg.position.y = 0.5;
+        mesh = wg;
+        break;
+      }
+      case 'triangle': {
+        const shape = new THREE.Shape();
+        shape.moveTo(-0.55, 0);
+        shape.lineTo(0.55, 0);
+        shape.lineTo(-0.55, 0.9);
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.0, bevelEnabled: false });
+        geo.translate(0, 0, -0.5);
+        mesh = new THREE.Mesh(geo, mat);
+        break;
+      }
+      case 'pentagon':
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.0, 5), mat);
+        mesh.position.y = 0.5;
+        break;
+      case 'tube':
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.0, 18), mat);
+        mesh.rotation.z = Math.PI / 2;
+        mesh.position.y = 0.16;
+        break;
       case 'cylinder':
         mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1, 24), mat);
         mesh.position.y = 0.5;
@@ -108,8 +149,8 @@ export function buildSceneObjectMesh(obj) {
         mesh.position.y = 0.55;
         break;
       case 'plane':
-        mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 1.2), mat);
-        mesh.position.y = 0.04;
+        mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 1.4), mat);
+        mesh.position.y = 0.05;
         break;
       case 'torus':
         mesh = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.14, 14, 28), mat);

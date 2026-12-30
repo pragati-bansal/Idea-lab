@@ -350,6 +350,24 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                     </div>
 
                     <div className="mt-2 flex flex-wrap gap-1">
+                      {(ws.blueprint?.nodes && Object.keys(ws.blueprint.nodes).length > 0) && (
+                        <span className="rounded-full border border-white/10 bg-[#0E0E10] px-2 py-0.5 font-mono text-[9px] text-amber-300">
+                          Flow
+                        </span>
+                      )}
+                      {((ws.parts?.length || 0) > 0 || (ws.elecObjects?.length || 0) > 0) && (
+                        <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-2 py-0.5 font-mono text-[9px] text-amber-200">
+                          Electrical ({(ws.parts?.length || 0) + (ws.elecObjects?.length || 0)})
+                        </span>
+                      )}
+                      {(ws.sceneObjects?.length > 0) && (
+                        <span className="rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 font-mono text-[9px] text-[#F4F3EE]/85">
+                          World ({ws.sceneObjects.length})
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-1">
                       {(g.members || []).map((mem) => (
                         <span
                           key={mem.id}
@@ -551,6 +569,25 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                         </div>
                       );
                     })()}
+
+                    {/* Read-only Electrical & Creativity 3D Summary */}
+                    {((ws.elecObjects?.length > 0) || (ws.sceneObjects?.length > 0) || ws.snapshot3d || ws.snapshotElec) && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#9A9890]">
+                          <span>3D Workbench Layers</span>
+                          <span className="font-mono text-[10px] text-amber-400">
+                            {ws.elecObjects?.length || 0} elec shapes · {ws.sceneObjects?.length || 0} world items
+                          </span>
+                        </div>
+                        {(ws.snapshot3d || ws.snapshotElec) && (
+                          <img
+                            src={ws.snapshot3d || ws.snapshotElec}
+                            alt="Team 3D prototype snapshot"
+                            className="max-h-48 w-full rounded-2xl border border-white/[0.08] bg-[#0E0E10] object-contain"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
