@@ -408,7 +408,7 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
           onPointerUp={handlePointerUp}
           onWheel={handleWheel}
           data-pan-bg="true"
-          className="relative h-[500px] w-full touch-none select-none overflow-hidden md:h-[560px]"
+          className="relative h-[390px] w-full touch-none select-none overflow-hidden sm:h-[470px] md:h-[540px]"
           style={{
             backgroundImage: 'radial-gradient(rgba(244,243,238,0.12) 1px, transparent 1px)',
             backgroundSize: `${20 * view.z}px ${20 * view.z}px`,
@@ -651,8 +651,8 @@ export default function BlueprintCanvas({ s, set, go, catalog }) {
             })}
           </div>
 
-          {/* Minimal Corner Toolbar */}
-          <div className="absolute right-3 top-3 z-20 flex flex-wrap items-center gap-1 rounded-lg border border-[#242429] bg-[#141417]/95 p-1 font-mono text-[10px]">
+          {/* Minimal Corner Toolbar (wraps neatly on phone/tablet) */}
+          <div className="absolute right-2 top-2 z-20 flex max-w-[calc(100%-16px)] flex-wrap items-center justify-end gap-1 rounded-lg border border-[#242429] bg-[#141417]/95 p-1 font-mono text-[10px] sm:right-3 sm:top-3">
             <button onClick={() => setView((v) => ({ ...v, z: Math.min(1.6, +(v.z + 0.12).toFixed(2)) }))} title="Zoom in" className="rounded px-2 py-1 text-mut hover:bg-white/5 hover:text-tx">+</button>
             <span className="px-1 text-tx/70">{Math.round(view.z * 100)}%</span>
             <button onClick={() => setView((v) => ({ ...v, z: Math.max(0.55, +(v.z - 0.12).toFixed(2)) }))} title="Zoom out" className="rounded px-2 py-1 text-mut hover:bg-white/5 hover:text-tx">−</button>

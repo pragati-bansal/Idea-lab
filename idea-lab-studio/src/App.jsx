@@ -213,10 +213,17 @@ export default function App() {
     return 'home';
   });
   const [syncStatus, setSyncStatus] = useState(''); // '' | 'saving' | 'saved' | 'error'
+  const [syncNote, setSyncNote] = useState('');
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [securityToast, setSecurityToast] = useState('');
   const [chaosToast, setChaosToast] = useState('');
   const saveTimerRef = useRef(null);
   const lastRemoteChaosRef = useRef(null);
+  const clientIdRef = useRef('c_' + Math.random().toString(36).slice(2, 10));
+  const lastRevRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const skipNextSaveRef = useRef(false);
 
   const [authUser, setAuthUser] = useState(() => {
     try {
@@ -349,6 +356,8 @@ export default function App() {
     const ws = session.group?.workspace_state;
     if (!hydratedRef.current && ws && typeof ws === 'object' && Object.keys(ws).length > 0) {
       hydratedRef.current = true;
+      lastRevRef.current = Number(ws._rev) || 0;
+      skipNextSaveRef.current = true;
       setS((prev) => ({
         ...init,
         ...prev,
@@ -358,6 +367,7 @@ export default function App() {
       }));
     } else if (!hydratedRef.current) {
       hydratedRef.current = true;
+      lastRevRef.current = 0;
       setS((prev) => ({
         ...init,
         sound: prev.sound,
@@ -368,7 +378,7 @@ export default function App() {
     lastRemoteChaosRef.current = session.room?.active_constraint || null;
   }, [session?.role, session?.sessionToken, session?.group?.id]);
 
-  // Poll student room for live teacher Chaos Mode broadcasts
+  // Live multi-member collaboration poll: pulls teammates' edits + roster + teacher Chaos broadcasts
   useEffect(() => {
     if (session?.role !== 'student' || !session.sessionToken) return;
     let active = true;
@@ -376,9 +386,12 @@ export default function App() {
     const poll = async () => {
       const res = await getMyGroup(session.sessionToken);
       if (!active || res?.error || !res.room) return;
+
+      // 1. Live Teacher Chaos Mode broadcast
       const incomingChaos = res.room.active_constraint || null;
       if (incomingChaos !== lastRemoteChaosRef.current) {
         lastRemoteChaosRef.current = incomingChaos;
+        skipNextSaveRef.current = true;
         setS((prev) => ({ ...prev, chaos: incomingChaos }));
         if (incomingChaos && CM[incomingChaos]) {
           sfx.warn(s.sound);
@@ -388,37 +401,81 @@ export default function App() {
         }
         setTimeout(() => setChaosToast(''), 4500);
       }
-      // Keep member list fresh inside session
-      if (res.group?.members && res.group.members.length !== session.group?.members?.length) {
-        const updated = { ...session, room: res.room, group: { ...session.group, members: res.group.members } };
+
+      // 2. Pull teammate workspace edits when another member saved a newer revision
+      const remoteWs = res.group?.workspace_state;
+      const remoteRev = Number(remoteWs?._rev) || 0;
+      const fromOther = remoteWs?._clientId && remoteWs._clientId !== clientIdRef.current;
+      if (remoteWs && typeof remoteWs === 'object' && !dirtyRef.current && remoteRev > lastRevRef.current && fromOther) {
+        lastRevRef.current = remoteRev;
+        skipNextSaveRef.current = true;
+        setS((prev) => ({
+          ...prev,
+          ...remoteWs,
+          // Keep each teammate's active step view independent while unlocking furthest shared progress
+          step: prev.step,
+          max: Math.max(prev.max, Number(remoteWs.max) || 1, Number(remoteWs.step) || 1),
+          chaos: lastRemoteChaosRef.current ?? remoteWs.chaos ?? prev.chaos,
+        }));
+        const who = remoteWs._updatedBy || 'teammate';
+        setSyncNote(`Synced from ${who}`);
+        setTimeout(() => setSyncNote(''), 3000);
+      }
+
+      // 3. Keep live teammate roster fresh inside session
+      const curMembers = session.group?.members || [];
+      const nextMembers = res.group?.members || [];
+      const rosterChanged =
+        nextMembers.length !== curMembers.length ||
+        nextMembers.some((m, i) => m.id !== curMembers[i]?.id);
+      if (rosterChanged) {
+        const updated = { ...session, room: res.room, group: { ...session.group, members: nextMembers } };
         setSession(updated);
         saveSession(updated);
       }
     };
 
-    const interval = setInterval(poll, 4000);
+    const interval = setInterval(poll, 3500);
     return () => {
       active = false;
       clearInterval(interval);
     };
   }, [session?.role, session?.sessionToken, s.sound]);
 
-  // Auto-save student group workspace to Supabase / Local Adapter (debounced)
+  // Auto-save student group workspace to Supabase / Local Adapter (debounced with revision metadata)
   useEffect(() => {
     if (session?.role !== 'student' || !session.sessionToken || !hydratedRef.current) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    dirtyRef.current = true;
     clearTimeout(saveTimerRef.current);
     setSyncStatus('saving');
     saveTimerRef.current = setTimeout(async () => {
-      const { snapshot3d: _skip, ...persistable } = s;
-      const res = await saveGroupWorkspace(session.sessionToken, s.step, persistable);
-      setSyncStatus(res?.error ? 'error' : 'saved');
-    }, 900);
+      const { snapshot3d: _s1, snapshotElec: _s2, ...persistable } = s;
+      const rev = Date.now();
+      const payload = {
+        ...persistable,
+        _rev: rev,
+        _clientId: clientIdRef.current,
+        _updatedBy: session.member?.student_name || authUser?.name || 'Teammate',
+      };
+      const res = await saveGroupWorkspace(session.sessionToken, Math.max(s.step, s.max), payload);
+      dirtyRef.current = false;
+      if (!res?.error) {
+        lastRevRef.current = rev;
+        setSyncStatus('saved');
+      } else {
+        setSyncStatus('error');
+      }
+    }, 850);
     return () => clearTimeout(saveTimerRef.current);
   }, [s, session?.role, session?.sessionToken]);
 
   useEffect(() => {
     try {
-      const { snapshot3d: _skip, ...persistable } = s;
+      const { snapshot3d: _s1, snapshotElec: _s2, ...persistable } = s;
       localStorage.setItem(keyForUser(authUser), JSON.stringify(persistable));
     } catch {
       // ignore storage quota errors
@@ -454,6 +511,7 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setMenuOpen(false);
+        setTeamOpen(false);
         setPresent(false);
       }
     };
@@ -598,50 +656,51 @@ export default function App() {
         >
           <AmbientBackdrop />
 
-          {/* Security / Tamper & Live Chaos Toasts */}
+          {/* Security / Tamper, Live Chaos & Team Sync Toasts */}
           <AnimatePresence>
-            {(securityToast || chaosToast) && (
+            {(securityToast || chaosToast || syncNote) && (
               <motion.div
                 initial={{ opacity: 0, y: -16 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -16 }}
-                className="noprint fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-full border border-amber-400/50 bg-[#16161A]/95 px-5 py-2.5 text-xs font-medium text-amber-200 shadow-2xl backdrop-blur-xl"
+                className={`noprint fixed left-1/2 top-20 z-50 max-w-[92vw] -translate-x-1/2 truncate rounded-full border px-4 py-2 text-xs font-medium shadow-2xl backdrop-blur-xl ${
+                  securityToast
+                    ? 'border-red-400/50 bg-[#16161A]/95 text-red-200'
+                    : chaosToast
+                    ? 'border-amber-400/50 bg-[#16161A]/95 text-amber-200'
+                    : 'border-emerald-400/40 bg-[#16161A]/95 text-emerald-200'
+                }`}
               >
-                {securityToast || chaosToast}
+                {securityToast || chaosToast || syncNote}
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Minimal, spacious top bar */}
+          {/* Balanced, responsive top bar (clean on 360px phone, tablet & desktop) */}
           {!present && (
-            <header className="noprint sticky top-0 z-30 border-b border-white/[0.06] bg-ink/80 backdrop-blur-xl">
-              <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3.5">
-                <button onClick={() => go(1)} className="flex items-center gap-2.5 whitespace-nowrap">
+            <header className="noprint sticky top-0 z-30 border-b border-white/[0.06] bg-ink/85 backdrop-blur-xl">
+              <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-5 sm:py-3">
+                <button onClick={() => go(1)} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <span className="grid h-8 w-8 place-items-center rounded-lg border border-acc/30 bg-acc/10 text-acc">
                     <L.Lightbulb size={15} />
                   </span>
-                  <span className="font-display text-[17px] tracking-tight">IDEA Lab</span>
+                  <span className="font-display text-[16px] tracking-tight sm:text-[17px]">IDEA Lab</span>
                 </button>
 
-                {/* Sleek dot stepper + optional Classroom Group Badge */}
-                <div className="flex flex-1 flex-col items-center gap-1.5">
+                {/* Sleek dot stepper (drops cleanly to compact row on phone, centered on tablet/desktop) */}
+                <div className="order-3 flex w-full flex-col items-center gap-1 sm:order-2 sm:w-auto sm:flex-1 sm:gap-1.5">
                   <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium tracking-wide text-mut">
-                    {session?.role === 'student' && session.room?.code && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-mono text-amber-300">
-                        {session.room.code} · {session.group?.name}
-                        {session.group?.join_pin && <span className="opacity-70">({session.group.join_pin})</span>}
-                      </span>
-                    )}
                     <span>
                       <span className="tabular-nums text-tx">{String(s.step).padStart(2, '0')}</span> / 10 · {STEPS[s.step - 1]}
                     </span>
                     {session?.role === 'student' && syncStatus && (
-                      <span className={`hidden text-[10px] sm:inline ${syncStatus === 'error' ? 'text-red-300' : syncStatus === 'saving' ? 'text-mut' : 'text-emerald-300'}`}>
-                        {syncStatus === 'saving' ? 'Saving…' : syncStatus === 'error' ? 'Sync error' : 'Saved to Team ✓'}
+                      <span className={`inline-flex items-center gap-1 text-[10px] ${syncStatus === 'error' ? 'text-red-300' : syncStatus === 'saving' ? 'text-mut' : 'text-emerald-300'}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${syncStatus === 'error' ? 'bg-red-400' : syncStatus === 'saving' ? 'animate-pulse bg-amber-400' : 'bg-emerald-400'}`} />
+                        {syncStatus === 'saving' ? 'Syncing…' : syncStatus === 'error' ? 'Offline' : 'Saved'}
                       </span>
                     )}
                   </div>
-                  <div className="flex w-full max-w-[260px] items-center gap-1.5">
+                  <div className="flex w-full max-w-[280px] items-center gap-1">
                     {STEPS.map((n, i) => {
                       const k = i + 1;
                       const can = k <= s.max;
@@ -667,16 +726,32 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Account + Tools controls */}
-                <div className="relative flex items-center gap-2">
+                {/* Right controls: Live Team Roster Pill / Teacher-Student switch + Account + Menu */}
+                <div className="relative order-2 flex shrink-0 items-center gap-1.5 sm:order-3 sm:gap-2">
+                  {session?.role === 'student' && session.room?.code && (
+                    <button
+                      onClick={() => {
+                        sfx.click(s.sound);
+                        setMenuOpen(false);
+                        setTeamOpen((o) => !o);
+                      }}
+                      title="Team members & invite code"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-mono text-[10px] font-medium text-amber-300 transition hover:bg-amber-500/20"
+                    >
+                      <L.Users size={12} />
+                      <span className="max-w-[78px] truncate sm:max-w-[110px]">{session.group?.name || 'Team'}</span>
+                      <span className="hidden opacity-70 md:inline">· {(session.group?.members || []).length}/5</span>
+                    </button>
+                  )}
                   {session?.role === 'solo' && (
                     <button
                       onClick={leaveClassroom}
                       title="Switch to Teacher or Student classroom mode"
-                      className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500 hover:text-[#0E0E10] sm:inline-flex"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500 hover:text-[#0E0E10] sm:px-3"
                     >
                       <L.Users size={12} />
-                      Teacher / Student
+                      <span className="hidden sm:inline">Teacher / Student</span>
+                      <span className="sm:hidden">Class</span>
                     </button>
                   )}
                   <AccountButton
@@ -691,6 +766,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       sfx.click(s.sound);
+                      setTeamOpen(false);
                       setMenuOpen((o) => !o);
                     }}
                     aria-label="Workshop tools"
@@ -701,6 +777,78 @@ export default function App() {
                   >
                     <L.SlidersHorizontal size={14} />
                   </button>
+
+                  {/* Live Team Collaboration Popover */}
+                  <AnimatePresence>
+                    {teamOpen && session?.role === 'student' && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                        transition={{ duration: 0.16 }}
+                        className="absolute right-0 top-11 z-40 w-[290px] rounded-2xl border border-white/[0.12] bg-[#141418] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+                      >
+                        <div className="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-3">
+                          <div>
+                            <div className="text-[10px] font-medium uppercase tracking-wider text-acc">Live Team Workspace</div>
+                            <div className="mt-0.5 text-sm font-semibold text-tx">{session.group?.name}</div>
+                          </div>
+                          <button onClick={() => setTeamOpen(false)} className="text-mut hover:text-tx">
+                            <L.X size={14} />
+                          </button>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-2 gap-2 text-center">
+                          <div className="rounded-xl border border-white/[0.08] bg-[#0E0E10] p-2">
+                            <div className="text-[9px] uppercase tracking-wider text-mut">Room Code</div>
+                            <div className="mt-0.5 font-mono text-sm font-bold tracking-widest text-amber-400">{session.room?.code}</div>
+                          </div>
+                          <div className="rounded-xl border border-white/[0.08] bg-[#0E0E10] p-2">
+                            <div className="text-[9px] uppercase tracking-wider text-mut">Team PIN</div>
+                            <div className="mt-0.5 font-mono text-sm font-bold tracking-widest text-tx">{session.group?.join_pin || '—'}</div>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                `Join "${session.group?.name}" in IDEA Lab Studio\nRoom Code: ${session.room?.code}\nGroup PIN: ${session.group?.join_pin}`
+                              );
+                              sfx.chime(s.sound);
+                              setInviteCopied(true);
+                              setTimeout(() => setInviteCopied(false), 1800);
+                            } catch { /* ignore */ }
+                          }}
+                          className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full bg-acc py-2 text-xs font-semibold text-ink hover:brightness-110"
+                        >
+                          {inviteCopied ? <L.Check size={13} /> : <L.Copy size={13} />}
+                          {inviteCopied ? 'Invite Copied!' : 'Copy Team Invite'}
+                        </button>
+
+                        <div className="mt-3">
+                          <div className="mb-1.5 flex items-center justify-between text-[10px] uppercase tracking-wider text-mut">
+                            <span>Teammates</span>
+                            <span>{(session.group?.members || []).length}/5</span>
+                          </div>
+                          <div className="max-h-36 space-y-1 overflow-y-auto">
+                            {(session.group?.members || []).map((mem) => (
+                              <div key={mem.id} className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-xs">
+                                <span className="flex items-center gap-2 truncate">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                  <span className="truncate text-tx/90">{mem.student_name}</span>
+                                </span>
+                                <span className="text-[10px] text-mut">{mem.is_leader ? 'Lead' : mem.roll_no || ''}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        <p className="mt-2.5 text-[10px] leading-relaxed text-mut">
+                          All teammates see live edits automatically every few seconds while staying on their own step view.
+                        </p>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   <AnimatePresence>
                     {menuOpen && (
@@ -827,7 +975,7 @@ export default function App() {
             </button>
           )}
 
-          <main className={`mx-auto max-w-5xl px-5 ${present ? 'py-10' : 'pb-36 pt-10 md:pt-12'}`}>
+          <main className={`mx-auto max-w-5xl px-4 sm:px-5 ${present ? 'py-8 sm:py-10' : 'pb-36 pt-6 sm:pb-40 sm:pt-10 md:pt-12'}`}>
             <motion.div
               key={s.step}
               initial={{ opacity: 0, y: 12 }}
@@ -840,7 +988,7 @@ export default function App() {
 
           {/* Collapsible Build Tray + floating bottom dock */}
           {!present && s.step > 1 && (
-            <div className="noprint fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
+            <div className="noprint safe-bottom fixed inset-x-0 bottom-3 z-30 flex flex-col items-center gap-2 px-3 sm:bottom-5 sm:gap-2.5 sm:px-4">
               <AnimatePresence>
                 {trayOpen && s.step >= 6 && s.step <= 9 && (
                   <motion.div
@@ -1040,9 +1188,9 @@ function S1({ s, set, go }) {
         </VisualBanner>
       </div>
 
-      {/* Single calm filter row */}
-      <div ref={gridRef} className="mb-7 flex scroll-mt-24 flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-2">
+      {/* Single calm filter row (scrollable on phone, wrapped on tablet/desktop) */}
+      <div ref={gridRef} className="mb-7 flex scroll-mt-24 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+        <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {['All', ...GROUPS].map((x) => (
             <button
               key={x}
@@ -1050,7 +1198,7 @@ function S1({ s, set, go }) {
                 sfx.click(s.sound);
                 setG(x);
               }}
-              className={`rounded-full px-4 py-1.5 text-sm transition ${g === x
+              className={`shrink-0 rounded-full px-4 py-1.5 text-sm transition ${g === x
                 ? 'bg-tx font-medium text-ink'
                 : 'border border-white/[0.08] text-mut hover:border-white/20 hover:text-tx'
                 }`}
@@ -1394,8 +1542,8 @@ function S4({ s, set }) {
         </div>
       )}
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-3">
           <button
             disabled={busy || ideaText.trim().length <= 10}
             onClick={ask}
@@ -2003,10 +2151,10 @@ function S10({ s, set, present, setPresent, catalog }) {
         </div>
       )}
 
-      <div id="pitch" className={`${card} relative space-y-8 overflow-hidden rounded-3xl p-7 md:p-10`}>
+      <div id="pitch" className={`${card} relative space-y-6 overflow-hidden rounded-3xl p-5 sm:space-y-8 sm:p-7 md:p-10`}>
         <SparkBurst triggerKey="pitch" />
 
-        <div className="noprint relative -mx-7 -mt-7 h-36 overflow-hidden md:-mx-10 md:-mt-10">
+        <div className="noprint relative -mx-5 -mt-5 h-32 overflow-hidden sm:-mx-7 sm:-mt-7 sm:h-36 md:-mx-10 md:-mt-10">
           <img
             src={GROUP_IMG[DOMAINS.find((d) => d.name === s.domain)?.group] || '/images/hero-lab.jpg'}
             alt={s.domain || 'Project banner'}
@@ -2065,7 +2213,7 @@ function S10({ s, set, present, setPresent, catalog }) {
             value={s.team}
             onChange={(e) => set({ team: e.target.value })}
             placeholder="Team name"
-            className="w-40 rounded-lg border border-white/10 bg-ink/40 px-3 py-1.5 text-sm outline-none focus:border-acc/50"
+            className="w-full rounded-lg border border-white/10 bg-ink/40 px-3 py-1.5 text-sm outline-none focus:border-acc/50 sm:w-44"
           />
         </div>
 

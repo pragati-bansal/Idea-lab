@@ -16,6 +16,18 @@ body {
   color: #F4F3EE;
   font-family: 'Hanken Grotesk', system-ui, sans-serif;
   min-height: 100vh;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.safe-bottom {
+  padding-bottom: max(0px, env(safe-area-inset-bottom));
+}
+
+/* Crisp studio range sliders across Chrome, Safari, Edge & Firefox */
+input[type='range'] {
+  accent-color: #F59E0B;
+  cursor: pointer;
 }
 
 .font-display {

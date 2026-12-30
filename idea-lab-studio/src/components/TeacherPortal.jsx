@@ -197,7 +197,7 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
     <div className="min-h-screen bg-[#0E0E10] text-[#F4F3EE]">
       {/* Projection-ready Room Header */}
       <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#0E0E10]/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
           <div>
             <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.16em] text-[#9A9890]">
               <span>{room?.teacher_name}</span>
@@ -211,9 +211,9 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Prominent Room Code Badge for Projector */}
-            <div className="flex items-center gap-2.5 rounded-2xl border border-amber-500/45 bg-amber-500/10 px-4 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-amber-300/80">Room Code</div>
-              <span className="font-mono text-2xl font-bold tracking-[0.2em] text-amber-400">
+            <div className="flex items-center gap-2 rounded-2xl border border-amber-500/45 bg-amber-500/10 px-3 py-1.5 sm:gap-2.5 sm:px-4 sm:py-2">
+              <div className="hidden text-[10px] uppercase tracking-wider text-amber-300/80 sm:block">Room Code</div>
+              <span className="font-mono text-xl font-bold tracking-[0.18em] text-amber-400 sm:text-2xl sm:tracking-[0.2em]">
                 {room?.code}
               </span>
               <button

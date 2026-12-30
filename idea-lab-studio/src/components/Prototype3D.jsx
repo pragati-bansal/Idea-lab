@@ -1199,8 +1199,8 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
   return (
     <div className="space-y-3.5">
       {/* Row 1: World Environment + Chassis Base + Material Finish */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {SCENE_THEMES.map((t) => (
             <button
               key={t.id}
@@ -1208,7 +1208,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
                 sfx.click(s.sound);
                 set({ sceneTheme: t.id });
               }}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
                 sceneTheme === t.id ? 'bg-acc text-ink' : 'border border-white/[0.08] text-mut hover:text-tx'
               }`}
             >
@@ -1264,12 +1264,13 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
           isDraggingOver ? 'border-acc ring-2 ring-acc/40' : 'border-white/[0.1]'
         }`}
       >
-        <div
-          ref={mountRef}
-          className={`h-[480px] w-full md:h-[540px] ${
-            dragMode ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
-          }`}
-        />
+        <div className="relative">
+          <div
+            ref={mountRef}
+            className={`h-[340px] w-full touch-none sm:h-[420px] lg:h-[540px] ${
+              dragMode ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+            }`}
+          />
 
         {isDraggingOver && (
           <div className="pointer-events-none absolute inset-4 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-acc bg-acc/10 backdrop-blur-[1px]">
@@ -1292,7 +1293,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
         )}
 
         {/* Camera Presets + Move / Snap Pick-and-Drop toggles */}
-        <div className="absolute left-4 top-4 flex flex-wrap items-center gap-1.5">
+        <div className="absolute left-2.5 top-2.5 flex max-w-[calc(100%-140px)] flex-wrap items-center gap-1 sm:left-4 sm:top-4 sm:max-w-none sm:gap-1.5">
           <div className="flex items-center gap-1 rounded-full border border-white/10 bg-ink/75 p-1 backdrop-blur-md">
             {[['iso', '3/4'], ['front', 'Front'], ['top', 'Top']].map(([mode, label]) => (
               <button key={mode} onClick={() => mountRef.current?.__cameraApi?.preset(mode)} className="rounded-full px-2.5 py-1 text-[11px] text-mut hover:bg-white/10 hover:text-tx">
@@ -1332,7 +1333,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
         </div>
 
         {/* Right tools */}
-        <div className="absolute right-4 top-4 flex flex-wrap justify-end gap-1.5">
+        <div className="absolute right-2.5 top-2.5 flex flex-wrap justify-end gap-1 sm:right-4 sm:top-4 sm:gap-1.5">
           {isElec && (
             <>
               <button
@@ -1368,11 +1369,11 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
         </div>
 
         {/* Bottom-left triggers */}
-        <div className="absolute bottom-4 left-4 flex flex-wrap items-center gap-2">
+        <div className="absolute bottom-3 left-2.5 flex flex-wrap items-center gap-1.5 sm:bottom-4 sm:left-4 sm:gap-2">
           {isElec && (
             <button
               onClick={() => { sfx.pop(s.sound); setRunning((x) => !x); }}
-              className={`sheen-btn flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-lg transition ${running ? 'border border-acc bg-ink/90 text-acc' : 'bg-acc text-ink hover:brightness-110'}`}
+              className={`sheen-btn flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg transition sm:px-4 sm:py-2 ${running ? 'border border-acc bg-ink/90 text-acc' : 'bg-acc text-ink hover:brightness-110'}`}
             >
               {running ? <Square size={12} /> : <Play size={12} />}
               {running ? 'Stop' : 'Simulate'}
@@ -1387,7 +1388,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
                 return next;
               });
             }}
-            className={`flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium backdrop-blur-md transition ${drawerOpen ? 'border-acc bg-acc text-ink' : 'border-white/15 bg-ink/85 text-tx hover:border-acc/50'}`}
+            className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition sm:px-4 sm:py-2 ${drawerOpen ? 'border-acc bg-acc text-ink' : 'border-white/15 bg-ink/85 text-tx hover:border-acc/50'}`}
           >
             <Plus size={13} />
             {isElec ? 'Parts & Shapes' : 'City, Farm & Shapes'}
@@ -1395,16 +1396,18 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
           {isElec && sceneObjects.length > 0 && (
             <button
               onClick={() => { sfx.click(s.sound); setShowProps((p) => !p); }}
-              className={`rounded-full border px-3 py-2 text-[11px] backdrop-blur-md transition ${showProps ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/15 bg-ink/80 text-mut hover:text-tx'}`}
+              className={`rounded-full border px-3 py-1.5 text-[11px] backdrop-blur-md transition sm:py-2 ${showProps ? 'border-acc/40 bg-acc/15 text-acc' : 'border-white/15 bg-ink/80 text-mut hover:text-tx'}`}
             >
               {showProps ? `Hide Shapes (${sceneObjects.length})` : `Show Shapes (${sceneObjects.length})`}
             </button>
           )}
         </div>
+        </div>
 
-        {/* Interactive Drawer: Electrical = [Parts, Shapes] | Creativity = [City, Farm, Shapes] */}
+        {/* Interactive Drawer: Electrical = [Parts, Shapes] | Creativity = [City, Farm, Shapes]
+            On desktop (lg+) floats cleanly inside 3D viewport; on phone/tablet flows below canvas with zero overlap! */}
         {drawerOpen && (
-          <div className="absolute bottom-16 left-4 z-20 max-h-[410px] w-[332px] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#141418]/[0.96] p-4 shadow-2xl backdrop-blur-xl">
+          <div className="border-t border-white/[0.08] bg-[#141418]/[0.98] p-4 lg:absolute lg:bottom-16 lg:left-4 lg:z-20 lg:max-h-[410px] lg:w-[332px] lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-white/[0.12] lg:bg-[#141418]/[0.96] lg:shadow-2xl lg:backdrop-blur-xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex gap-1 rounded-full bg-white/5 p-0.5 text-[11px]">
                 {(isElec
@@ -1620,7 +1623,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
 
         {/* Selected Object Transform Inspector (Shapes / Props) */}
         {selObj && (
-          <div className="absolute bottom-4 right-4 z-20 w-72 rounded-2xl border border-acc/40 bg-[#141418]/[0.94] p-3.5 text-xs backdrop-blur-xl">
+          <div className="border-t border-acc/30 bg-[#141418]/[0.98] p-3.5 text-xs lg:absolute lg:bottom-4 lg:right-4 lg:z-20 lg:w-72 lg:rounded-2xl lg:border lg:border-acc/40 lg:bg-[#141418]/[0.94] lg:backdrop-blur-xl">
             <div className="mb-2.5 flex items-center gap-2">
               <input
                 value={selObj.name}
@@ -1790,7 +1793,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
             set({ partScales: { ...partScales, [selPart.id]: Math.round(val * 10) / 10 } });
           };
           return (
-            <div className="absolute bottom-4 right-4 z-20 w-64 rounded-2xl border border-acc/40 bg-[#141418]/[0.94] p-3.5 text-xs backdrop-blur-xl">
+            <div className="border-t border-acc/30 bg-[#141418]/[0.98] p-3.5 text-xs lg:absolute lg:bottom-4 lg:right-4 lg:z-20 lg:w-64 lg:rounded-2xl lg:border lg:border-acc/40 lg:bg-[#141418]/[0.94] lg:backdrop-blur-xl">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-acc">{selPart.name}</span>
                 <span className="tabular-nums text-mut">{selPart.cost ? inr(selPart.cost) : 'Free'}</span>
