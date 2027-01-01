@@ -1,5 +1,6 @@
 // Classroom session service with Supabase RPC backend + localStorage single-browser fallback.
 // Zero extra npm packages required: uses standard fetch against Supabase PostgREST RPC endpoints.
+import { computeDerangement, findSolverForClient } from '../utils/swapLogic';
 
 const SUPA_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPA_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -147,6 +148,9 @@ export async function createWorkshopRoom(accessToken, { title, teacherName, user
     teacher_token: randomToken(),
     is_locked: false,
     active_constraint: null,
+    swap_phase: 'brief',
+    swap_map: {},
+    gm_state: {},
     created_at: nowIso,
     updated_at: nowIso,
   };
@@ -160,6 +164,7 @@ export async function updateWorkshopRoom(accessToken, roomId, patch) {
   const allowed = {};
   if (typeof patch.is_locked === 'boolean') allowed.is_locked = patch.is_locked;
   if ('active_constraint' in patch) allowed.active_constraint = patch.active_constraint || null;
+  if (patch.gm_state && typeof patch.gm_state === 'object' && !Array.isArray(patch.gm_state)) allowed.gm_state = patch.gm_state;
   if (typeof patch.title === 'string' && patch.title.trim().length >= 3) allowed.title = patch.title.trim().slice(0, 120);
 
   if (HAS_SUPABASE) {
@@ -207,6 +212,69 @@ export async function deleteWorkshopRoom(accessToken, roomId) {
   db.members = db.members.filter((m) => m.room_id !== roomId);
   writeLocalDb(db);
   return { ok: true };
+}
+
+export async function triggerRoomSwap(accessToken, roomId, action) {
+  if (HAS_SUPABASE) {
+    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    return rpc('teacher_trigger_swap', { p_room_id: roomId, p_action: action }, accessToken);
+  }
+  const db = readLocalDb();
+  const room = db.rooms.find((r) => r.id === roomId);
+  if (!room) return { error: 'Room not found.' };
+  const roomGroups = db.groups.filter((g) => g.room_id === roomId);
+  if (action === 'swap') {
+    const ready = roomGroups.filter((g) => g.workspace_state?.readyToSwap);
+    const pool = ready.length >= 2 ? ready : roomGroups;
+    if (pool.length < 2) return { error: 'At least 2 teams are required to run a random swap.' };
+    room.swap_map = computeDerangement(pool.map((g) => g.id));
+    room.swap_phase = 'swapped';
+    room.is_locked = true;
+  } else if (action === 'return') {
+    if (!room.swap_map || !Object.keys(room.swap_map).length) {
+      return { error: 'Run Random Swap before back-swapping.' };
+    }
+    room.swap_phase = 'returned';
+  } else if (action === 'complete') {
+    room.swap_phase = 'completed';
+    room.is_locked = true;
+  } else if (action === 'reset') {
+    room.swap_phase = 'brief';
+    room.swap_map = {};
+    room.is_locked = false;
+  }
+  room.updated_at = new Date().toISOString();
+  writeLocalDb(db);
+  const { teacher_token: _t, ...pub } = room;
+  return { room: pub };
+}
+
+export async function awardGroupReward(accessToken, roomId, groupId, addSparks = 0, addKeys = 0) {
+  if (HAS_SUPABASE) {
+    if (!accessToken || !roomId || !groupId) return { error: 'Teacher sign-in required.' };
+    return rpc(
+      'teacher_award_group',
+      { p_room_id: roomId, p_group_id: groupId, p_add_sparks: addSparks, p_add_keys: addKeys },
+      accessToken
+    );
+  }
+  const db = readLocalDb();
+  const group = db.groups.find((g) => g.id === groupId && g.room_id === roomId);
+  if (!group) return { error: 'Team not found.' };
+  const ws = group.workspace_state && typeof group.workspace_state === 'object' ? group.workspace_state : {};
+  const sparks = Math.max(0, (Number(ws.sparks ?? 10) || 0) + (Number(addSparks) || 0));
+  const vaultKeys = Math.max(0, (Number(ws.vaultKeys ?? 2) || 0) + (Number(addKeys) || 0));
+  group.workspace_state = {
+    ...ws,
+    sparks,
+    vaultKeys,
+    _rev: Date.now(),
+    _clientId: 'game_master',
+    _updatedBy: 'Game Master',
+  };
+  group.updated_at = new Date().toISOString();
+  writeLocalDb(db);
+  return { ok: true, sparks, vaultKeys };
 }
 
 export async function getTeacherRoomGroups(accessToken, roomId) {
@@ -301,6 +369,8 @@ export async function lookupRoom(code) {
     teacher_name: room.teacher_name,
     is_locked: room.is_locked,
     active_constraint: room.active_constraint,
+    swap_phase: room.swap_phase || 'brief',
+    gm_state: room.gm_state || {},
     created_by: room.created_by || 'local-teacher',
     created_at: room.created_at,
     updated_at: room.updated_at || room.created_at,
@@ -335,7 +405,7 @@ export async function createGroup({ roomCode, groupName, studentName, rollNo }) 
     room_id: room.id,
     name: groupName.trim(),
     join_pin: joinPin,
-    current_step: 1,
+    current_step: 0,
     workspace_state: {},
     updated_at: new Date().toISOString(),
   };
@@ -459,6 +529,18 @@ export async function getMyGroup(sessionToken) {
   const room = db.rooms.find((r) => r.id === member.room_id);
   if (!group || !room) return { error: 'Group or room missing.' };
 
+  const assignedId = ['swapped', 'returned', 'completed'].includes(room.swap_phase) ? room.swap_map?.[group.id] : null;
+  const assignedGrp = assignedId ? db.groups.find((g) => g.id === assignedId && g.room_id === room.id) : null;
+  const assignedClient = assignedGrp
+    ? { group_id: assignedGrp.id, group_name: assignedGrp.name, client: assignedGrp.workspace_state?.client || {} }
+    : null;
+
+  const solverId = ['returned', 'completed'].includes(room.swap_phase) ? findSolverForClient(room.swap_map, group.id) : null;
+  const solverGrp = solverId ? db.groups.find((g) => g.id === solverId && g.room_id === room.id) : null;
+  const returnedSolution = solverGrp
+    ? { group_id: solverGrp.id, group_name: solverGrp.name, organiser: solverGrp.workspace_state?.organiser || {} }
+    : null;
+
   return {
     room: {
       id: room.id,
@@ -467,6 +549,9 @@ export async function getMyGroup(sessionToken) {
       teacher_name: room.teacher_name,
       is_locked: room.is_locked,
       active_constraint: room.active_constraint,
+      swap_phase: room.swap_phase || 'brief',
+      gm_state: room.gm_state || {},
+      updated_at: room.updated_at || room.created_at,
     },
     group: {
       id: group.id,
@@ -479,6 +564,8 @@ export async function getMyGroup(sessionToken) {
         .filter((m) => m.group_id === group.id)
         .map((m) => ({ id: m.id, student_name: m.student_name, roll_no: m.roll_no, is_leader: m.is_leader })),
     },
+    assignedClient,
+    returnedSolution,
     member: { id: member.id, student_name: member.student_name, roll_no: member.roll_no, is_leader: member.is_leader },
   };
 }

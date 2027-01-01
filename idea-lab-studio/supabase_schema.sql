@@ -89,10 +89,18 @@ create table if not exists public.workshop_rooms (
   active_constraint text default null check (
     active_constraint is null or active_constraint in ('budget30','offline','monsoon','powerout','noenglish')
   ),
+  swap_phase text not null default 'brief' check (swap_phase in ('brief','swapped','returned','completed')),
+  swap_map jsonb not null default '{}'::jsonb,
+  gm_state jsonb not null default '{}'::jsonb,
   expires_at timestamptz not null default (now() + interval '7 days'),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe migration if workshop_rooms already exists without swap / GM columns
+alter table public.workshop_rooms add column if not exists swap_phase text not null default 'brief';
+alter table public.workshop_rooms add column if not exists swap_map jsonb not null default '{}'::jsonb;
+alter table public.workshop_rooms add column if not exists gm_state jsonb not null default '{}'::jsonb;
 
 drop trigger if exists trg_workshop_rooms_updated_at on public.workshop_rooms;
 create trigger trg_workshop_rooms_updated_at
@@ -105,11 +113,15 @@ create table if not exists public.groups (
   room_id uuid not null,
   name text not null check (char_length(trim(name)) between 2 and 60),
   join_pin text not null check (join_pin ~ '^[A-Z2-9]{4}$'),
-  current_step integer not null default 1 check (current_step between 1 and 10),
+  current_step integer not null default 0 check (current_step between 0 and 10),
   workspace_state jsonb not null default '{}'::jsonb check (pg_column_size(workspace_state) <= 131072),
   updated_at timestamptz not null default now(),
   unique (room_id, join_pin)
 );
+
+-- Safely allow Phase 0 (Trailhead Camp) on existing deployments
+alter table public.groups drop constraint if exists groups_current_step_check;
+alter table public.groups add constraint groups_current_step_check check (current_step between 0 and 10);
 
 -- Safely ensure groups.room_id points to workshop_rooms (migrates old rooms FK if present)
 do $$
@@ -290,6 +302,8 @@ begin
     'teacher_name', v_room.teacher_name,
     'is_locked', v_room.is_locked,
     'active_constraint', v_room.active_constraint,
+    'swap_phase', v_room.swap_phase,
+    'gm_state', coalesce(v_room.gm_state, '{}'::jsonb),
     'created_by', v_room.created_by,
     'created_at', v_room.created_at,
     'updated_at', v_room.updated_at,
@@ -341,6 +355,91 @@ begin
   where g.room_id = v_room.id;
 
   return jsonb_build_object('groups', v_groups);
+end;
+$$;
+
+-- 8B. TEACHER-ONLY RANDOM PEER-SWAP, BACK-SWAP & COMPLETE SESSION RPC
+create or replace function public.teacher_trigger_swap(p_room_id uuid, p_action text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_room public.workshop_rooms;
+  v_ids uuid[];
+  v_shuffled uuid[];
+  v_n integer;
+  v_i integer;
+  v_tmp uuid;
+  v_map jsonb := '{}'::jsonb;
+begin
+  if not public.is_teacher() then
+    return jsonb_build_object('error', 'Faculty role required.');
+  end if;
+
+  select * into v_room from public.workshop_rooms
+  where id = p_room_id and created_by = auth.uid();
+  if v_room.id is null then
+    return jsonb_build_object('error', 'Room not found or not owned by your account.');
+  end if;
+
+  if p_action = 'swap' then
+    -- Prefer teams marked readyToSwap; fall back to all teams if at least 2 exist
+    select array_agg(id order by random()) into v_ids
+    from public.groups
+    where room_id = v_room.id and coalesce((workspace_state->>'readyToSwap')::boolean, false) = true;
+
+    if coalesce(array_length(v_ids, 1), 0) < 2 then
+      select array_agg(id order by random()) into v_ids
+      from public.groups
+      where room_id = v_room.id;
+    end if;
+
+    v_n := coalesce(array_length(v_ids, 1), 0);
+    if v_n < 2 then
+      return jsonb_build_object('error', 'At least 2 teams are required to run a random swap.');
+    end if;
+
+    -- Guaranteed derangement: rotate shuffled array by 1 so no team ever receives its own brief
+    v_shuffled := v_ids;
+    for v_i in 1..v_n loop
+      v_tmp := v_shuffled[v_i];
+      if v_i < v_n then
+        v_map := jsonb_set(v_map, array[v_tmp::text], to_jsonb(v_shuffled[v_i + 1]::text));
+      else
+        v_map := jsonb_set(v_map, array[v_tmp::text], to_jsonb(v_shuffled[1]::text));
+      end if;
+    end loop;
+
+    update public.workshop_rooms
+    set swap_phase = 'swapped', swap_map = v_map, is_locked = true
+    where id = v_room.id
+    returning * into v_room;
+
+  elsif p_action = 'return' then
+    if v_room.swap_map = '{}'::jsonb then
+      return jsonb_build_object('error', 'Run Random Swap before back-swapping.');
+    end if;
+    update public.workshop_rooms set swap_phase = 'returned'
+    where id = v_room.id
+    returning * into v_room;
+
+  elsif p_action = 'complete' then
+    update public.workshop_rooms set swap_phase = 'completed', is_locked = true
+    where id = v_room.id
+    returning * into v_room;
+
+  elsif p_action = 'reset' then
+    update public.workshop_rooms set swap_phase = 'brief', swap_map = '{}'::jsonb, is_locked = false
+    where id = v_room.id
+    returning * into v_room;
+
+  else
+    return jsonb_build_object('error', 'Invalid swap action.');
+  end if;
+
+  return jsonb_build_object('room', to_jsonb(v_room));
 end;
 $$;
 
@@ -484,6 +583,13 @@ declare
   v_group public.groups;
   v_room public.workshop_rooms;
   v_members jsonb;
+  v_assigned_id uuid;
+  v_assigned_group public.groups;
+  v_assigned_payload jsonb := null;
+  v_solver_id uuid;
+  v_solver_group public.groups;
+  v_returned_payload jsonb := null;
+  v_kv record;
 begin
   select * into v_member from public.group_members
   where session_token_hash = public._hash_tok(p_session_token) and expires_at > now();
@@ -493,6 +599,39 @@ begin
 
   select * into v_group from public.groups where id = v_member.group_id;
   select * into v_room from public.workshop_rooms where id = v_member.room_id;
+
+  -- Strictly scoped peer brief: ONLY the single team paired to this organiser group
+  if v_room.swap_phase in ('swapped', 'returned', 'completed') and v_room.swap_map ? v_group.id::text then
+    v_assigned_id := (v_room.swap_map ->> v_group.id::text)::uuid;
+    select * into v_assigned_group from public.groups where id = v_assigned_id and room_id = v_room.id;
+    if v_assigned_group.id is not null then
+      v_assigned_payload := jsonb_build_object(
+        'group_id', v_assigned_group.id,
+        'group_name', v_assigned_group.name,
+        'client', coalesce(v_assigned_group.workspace_state->'client', '{}'::jsonb)
+      );
+    end if;
+  end if;
+
+  -- Strictly scoped returned solution: ONLY the single solver who solved this client's brief
+  if v_room.swap_phase in ('returned', 'completed') then
+    for v_kv in select key, value from jsonb_each_text(coalesce(v_room.swap_map, '{}'::jsonb)) loop
+      if v_kv.value = v_group.id::text then
+        v_solver_id := v_kv.key::uuid;
+        exit;
+      end if;
+    end loop;
+    if v_solver_id is not null then
+      select * into v_solver_group from public.groups where id = v_solver_id and room_id = v_room.id;
+      if v_solver_group.id is not null then
+        v_returned_payload := jsonb_build_object(
+          'group_id', v_solver_group.id,
+          'group_name', v_solver_group.name,
+          'organiser', coalesce(v_solver_group.workspace_state->'organiser', '{}'::jsonb)
+        );
+      end if;
+    end if;
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', m.id,
@@ -511,7 +650,10 @@ begin
       'title', v_room.title,
       'teacher_name', v_room.teacher_name,
       'is_locked', v_room.is_locked,
-      'active_constraint', v_room.active_constraint
+      'active_constraint', v_room.active_constraint,
+      'swap_phase', v_room.swap_phase,
+      'gm_state', coalesce(v_room.gm_state, '{}'::jsonb),
+      'updated_at', v_room.updated_at
     ),
     'group', jsonb_build_object(
       'id', v_group.id,
@@ -522,6 +664,8 @@ begin
       'updated_at', v_group.updated_at,
       'members', v_members
     ),
+    'assignedClient', v_assigned_payload,
+    'returnedSolution', v_returned_payload,
     'member', jsonb_build_object(
       'id', v_member.id,
       'student_name', v_member.student_name,
@@ -557,13 +701,69 @@ begin
   end if;
 
   update public.groups
-  set current_step = greatest(1, least(10, coalesce(p_current_step, 1))),
+  set current_step = greatest(0, least(10, coalesce(p_current_step, 0))),
       workspace_state = coalesce(p_workspace_state, '{}'::jsonb),
       updated_at = now()
   where id = v_member.group_id
   returning updated_at into v_updated;
 
   return jsonb_build_object('ok', true, 'updated_at', v_updated);
+end;
+$$;
+
+-- 9B. TEACHER-ONLY SPARK POINTS & VAULT KEY AWARD RPC
+create or replace function public.teacher_award_group(
+  p_room_id uuid,
+  p_group_id uuid,
+  p_add_sparks integer default 0,
+  p_add_keys integer default 0
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_room public.workshop_rooms;
+  v_group public.groups;
+  v_ws jsonb;
+  v_sparks integer;
+  v_keys integer;
+  v_ds integer := greatest(-200, least(500, coalesce(p_add_sparks, 0)));
+  v_dk integer := greatest(-5, least(10, coalesce(p_add_keys, 0)));
+  v_rev bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+  if not public.is_teacher() then
+    return jsonb_build_object('error', 'Faculty role required.');
+  end if;
+
+  select * into v_room from public.workshop_rooms
+  where id = p_room_id and created_by = auth.uid();
+  if v_room.id is null then
+    return jsonb_build_object('error', 'Room not found or not owned by your account.');
+  end if;
+
+  select * into v_group from public.groups
+  where id = p_group_id and room_id = v_room.id;
+  if v_group.id is null then
+    return jsonb_build_object('error', 'Team not found in this room.');
+  end if;
+
+  v_ws := coalesce(v_group.workspace_state, '{}'::jsonb);
+  v_sparks := greatest(0, coalesce((v_ws->>'sparks')::integer, 10) + v_ds);
+  v_keys := greatest(0, coalesce((v_ws->>'vaultKeys')::integer, 2) + v_dk);
+
+  v_ws := jsonb_set(v_ws, '{sparks}', to_jsonb(v_sparks), true);
+  v_ws := jsonb_set(v_ws, '{vaultKeys}', to_jsonb(v_keys), true);
+  v_ws := jsonb_set(v_ws, '{_rev}', to_jsonb(v_rev), true);
+  v_ws := jsonb_set(v_ws, '{_clientId}', '"game_master"'::jsonb, true);
+  v_ws := jsonb_set(v_ws, '{_updatedBy}', '"Game Master"'::jsonb, true);
+
+  update public.groups
+  set workspace_state = v_ws, updated_at = now()
+  where id = v_group.id;
+
+  return jsonb_build_object('ok', true, 'sparks', v_sparks, 'vaultKeys', v_keys);
 end;
 $$;
 
@@ -582,6 +782,8 @@ $$;
 -- 10. FUNCTION PRIVILEGES
 revoke all on function public.get_room_public(text) from public;
 revoke all on function public.teacher_get_room_groups(uuid) from public;
+revoke all on function public.teacher_trigger_swap(uuid, text) from public;
+revoke all on function public.teacher_award_group(uuid, uuid, integer, integer) from public;
 revoke all on function public.create_group(text, text, text, text, text, text) from public;
 revoke all on function public.join_group(text, text, text, text, text) from public;
 revoke all on function public.get_my_group(text) from public;
@@ -590,6 +792,8 @@ revoke all on function public.leave_group(text) from public;
 
 grant execute on function public.get_room_public(text) to anon, authenticated;
 grant execute on function public.teacher_get_room_groups(uuid) to authenticated;
+grant execute on function public.teacher_trigger_swap(uuid, text) to authenticated;
+grant execute on function public.teacher_award_group(uuid, uuid, integer, integer) to authenticated;
 grant execute on function public.create_group(text, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.join_group(text, text, text, text, text) to anon, authenticated;
 grant execute on function public.get_my_group(text) to anon, authenticated;

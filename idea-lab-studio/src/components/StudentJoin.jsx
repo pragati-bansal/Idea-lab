@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Loader2, Users, Plus, KeyRound, AlertCircle, Lock } from 'lucide-react';
+import { ArrowLeft, Loader2, Users, Plus, KeyRound, AlertCircle, Lock, Compass } from 'lucide-react';
 import { lookupRoom, createGroup, joinGroup } from '../services/classroomService';
 import { validatePersonName, sanitizeText } from '../utils/security';
+import Atmosphere from './Atmosphere';
+
+const inputCls = 'forest-input mt-1.5 w-full rounded-2xl px-5 py-3.5 text-base placeholder:text-[#b6cbc1]/45';
 
 export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
-  const [phase, setPhase] = useState('room'); // 'room' | 'group'
+  const [phase, setPhase] = useState('room');
   const [studentName, setStudentName] = useState(defaultName);
   const [rollNo, setRollNo] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [room, setRoom] = useState(null);
 
-  const [mode, setMode] = useState('create'); // 'create' | 'join'
+  const [mode, setMode] = useState('create');
   const [groupName, setGroupName] = useState('');
   const [joinPin, setJoinPin] = useState('');
 
@@ -39,7 +42,7 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
       return;
     }
     if (res.is_locked) {
-      setError('This classroom room is currently locked by the teacher.');
+      setError('This expedition room is currently locked by the Game Master.');
       return;
     }
     setStudentName(checkName.value);
@@ -52,7 +55,7 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
     e.preventDefault();
     const cleanTeam = sanitizeText(groupName, 60);
     if (cleanTeam.length < 2) {
-      setError('Team name must be at least 2 characters.');
+      setError('Squad name must be at least 2 characters.');
       return;
     }
     setBusy(true);
@@ -80,7 +83,7 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
       roomCode: room.code,
       joinPin: joinPin.trim().toUpperCase(),
       studentName: studentName.trim(),
-      rollNo: rollNo.trim(),
+      rollNo: sanitizeText(rollNo, 40),
     });
     setBusy(false);
     if (res?.error) {
@@ -91,69 +94,69 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#0E0E10] px-5 py-10 text-[#F4F3EE]">
-      <div className="w-full max-w-lg">
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-5 py-10 text-[#f7f4eb]">
+      <Atmosphere src="/images/forest-camp.jpg" dim={0.5} />
+      <div className="relative z-10 w-full max-w-lg">
         <button
           onClick={phase === 'group' ? () => { setPhase('room'); setError(''); } : onBack}
-          className="mb-6 flex items-center gap-1.5 text-xs text-[#9A9890] transition hover:text-[#F4F3EE]"
+          className="forest-pill mb-5 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-[#f7f4eb] hover:border-amber-300/60"
         >
-          <ArrowLeft size={14} />
-          {phase === 'group' ? 'Change Room Code' : 'Back to Role Selection'}
+          <ArrowLeft size={16} />
+          {phase === 'group' ? 'Change Room Code' : 'Back'}
         </button>
 
         <motion.div
           key={phase}
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="rounded-3xl border border-white/[0.1] bg-[#16161A] p-7 shadow-[0_24px_80px_rgba(0,0,0,0.55)] md:p-8"
+          className="forest-card rounded-[28px] p-7 sm:p-8"
         >
           {phase === 'room' ? (
             <>
-              <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.18em] text-amber-400">
-                Step A · Join Classroom
-              </div>
-              <h1 className="font-display text-3xl">Enter your Room Code</h1>
-              <p className="mt-1.5 text-sm text-[#9A9890]">
-                Ask your faculty for the 6-character workshop code on the projector.
-              </p>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/10 px-3 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                <Compass size={12} />
+                Explorer Squad
+              </span>
+              <h1 className="font-display mt-3 text-3xl text-[#F4F2EA]">Enter the Forest</h1>
+              <p className="mt-1 text-xs text-[#9DB5AA]">Use the 6-character code shared by your Game Master.</p>
 
               <form onSubmit={handleRoomSubmit} className="mt-6 space-y-4">
                 <div>
-                  <label className="text-[11px] uppercase tracking-wider text-[#9A9890]">Full Name *</label>
+                  <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">Your Name *</label>
                   <input
                     required
                     value={studentName}
                     onChange={(e) => setStudentName(e.target.value)}
                     placeholder="e.g. Aarav Sharma"
-                    className="mt-1 w-full rounded-xl border border-white/10 bg-[#0E0E10] px-4 py-2.5 text-sm outline-none focus:border-amber-500/60"
+                    className={inputCls}
                   />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="text-[11px] uppercase tracking-wider text-[#9A9890]">Roll No. (optional)</label>
+                    <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">Roll No.</label>
                     <input
                       value={rollNo}
                       onChange={(e) => setRollNo(e.target.value)}
-                      placeholder="e.g. 24CSE042"
-                      className="mt-1 w-full rounded-xl border border-white/10 bg-[#0E0E10] px-4 py-2.5 text-sm outline-none focus:border-amber-500/60"
+                      placeholder="Optional"
+                      className={inputCls}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] uppercase tracking-wider text-[#9A9890]">Room Code *</label>
+                    <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">Room Code *</label>
                     <input
                       required
                       maxLength={6}
                       value={roomCode}
                       onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                       placeholder="IDEA26"
-                      className="mt-1 w-full rounded-xl border border-amber-500/35 bg-[#0E0E10] px-4 py-2.5 font-mono text-sm font-semibold uppercase tracking-[0.22em] text-amber-400 outline-none focus:border-amber-500"
+                      className="forest-input mt-1 w-full rounded-xl border-amber-400/40 px-4 py-3 font-mono text-sm font-bold uppercase tracking-[0.22em] text-amber-300"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <div className="flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-200">
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-xs font-medium text-rose-200">
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -162,51 +165,40 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
                 <button
                   disabled={busy}
                   type="submit"
-                  className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-500 py-3 text-sm font-medium text-[#0E0E10] transition hover:brightness-110 disabled:opacity-40"
+                  className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-400 py-3.5 text-sm font-bold text-[#07120E] transition hover:bg-amber-300 disabled:opacity-40"
                 >
                   {busy && <Loader2 size={15} className="animate-spin" />}
-                  Continue to Team Selection
+                  Continue to Squad Setup
                 </button>
               </form>
             </>
           ) : (
             <>
-              <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#0E0E10] px-4 py-3 text-xs">
+              <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 text-xs">
                 <div>
-                  <div className="font-medium text-[#F4F3EE]">{room.title}</div>
-                  <div className="text-[#9A9890]">Faculty: {room.teacher_name}</div>
+                  <div className="font-bold text-[#F4F2EA]">{room.title}</div>
+                  <div className="text-[#9DB5AA]">{room.teacher_name}</div>
                 </div>
-                <span className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 font-mono text-xs font-semibold tracking-widest text-amber-400">
+                <span className="rounded-lg border border-amber-400/40 bg-[#07120E] px-2.5 py-1 font-mono font-bold tracking-widest text-amber-300">
                   {room.code}
                 </span>
               </div>
 
-              <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.18em] text-amber-400">
-                Step B · Your Private Team
-              </div>
-              <h1 className="font-display text-3xl">Form or join a group</h1>
-              <p className="mt-1 text-xs text-[#9A9890]">
-                Strict isolation enabled — you can only view &amp; edit your own team’s workspace.
-              </p>
+              <h1 className="font-display text-3xl text-[#F4F2EA]">Your Squad</h1>
 
-              {/* Mode toggle */}
-              <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-full border border-white/10 bg-[#0E0E10] p-1 text-xs">
+              <div className="mt-4 grid grid-cols-2 gap-1 rounded-full border border-white/10 bg-[#07120E] p-1 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => { setMode('create'); setError(''); }}
-                  className={`flex items-center justify-center gap-1.5 rounded-full py-2 font-medium transition ${
-                    mode === 'create' ? 'bg-amber-500 text-[#0E0E10]' : 'text-[#9A9890] hover:text-[#F4F3EE]'
-                  }`}
+                  className={`flex items-center justify-center gap-1.5 rounded-full py-2 ${mode === 'create' ? 'bg-amber-400 text-[#07120E]' : 'text-[#9DB5AA]'}`}
                 >
                   <Plus size={13} />
-                  Create Group
+                  Create Squad
                 </button>
                 <button
                   type="button"
                   onClick={() => { setMode('join'); setError(''); }}
-                  className={`flex items-center justify-center gap-1.5 rounded-full py-2 font-medium transition ${
-                    mode === 'join' ? 'bg-amber-500 text-[#0E0E10]' : 'text-[#9A9890] hover:text-[#F4F3EE]'
-                  }`}
+                  className={`flex items-center justify-center gap-1.5 rounded-full py-2 ${mode === 'join' ? 'bg-amber-400 text-[#07120E]' : 'text-[#9DB5AA]'}`}
                 >
                   <KeyRound size={13} />
                   Join with PIN
@@ -216,90 +208,72 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
               {mode === 'create' ? (
                 <form onSubmit={handleCreateGroup} className="mt-5 space-y-4">
                   <div>
-                    <label className="text-[11px] uppercase tracking-wider text-[#9A9890]">Team Name *</label>
+                    <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">Squad Name *</label>
                     <input
                       required
                       value={groupName}
                       onChange={(e) => setGroupName(e.target.value)}
-                      placeholder="e.g. Team Alpha"
-                      className="mt-1 w-full rounded-xl border border-white/10 bg-[#0E0E10] px-4 py-2.5 text-sm outline-none focus:border-amber-500/60"
+                      placeholder="e.g. Night Owls"
+                      className={inputCls}
                     />
-                    <p className="mt-1.5 text-[11px] text-[#9A9890]">
-                      You’ll get a unique 4-character Group Join PIN to share only with your teammates.
-                    </p>
                   </div>
-
                   {error && (
-                    <div className="flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-200">
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-xs font-medium text-rose-200">
                       <AlertCircle size={14} className="mt-0.5 shrink-0" />
                       <span>{error}</span>
                     </div>
                   )}
-
                   <button
                     disabled={busy}
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-500 py-3 text-sm font-medium text-[#0E0E10] transition hover:brightness-110 disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-400 py-3.5 text-sm font-bold text-[#07120E] transition hover:bg-amber-300 disabled:opacity-40"
                   >
                     {busy && <Loader2 size={15} className="animate-spin" />}
-                    Create Team &amp; Enter Studio
+                    Create &amp; Enter Camp
                   </button>
                 </form>
               ) : (
                 <form onSubmit={handleJoinGroup} className="mt-5 space-y-4">
                   {room.groups?.length > 0 && (
-                    <div>
-                      <div className="mb-2 text-[11px] uppercase tracking-wider text-[#9A9890]">
-                        Teams in this room ({room.groups.length})
-                      </div>
-                      <div className="max-h-36 space-y-1.5 overflow-y-auto">
-                        {room.groups.map((g) => (
-                          <div
-                            key={g.id}
-                            className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#0E0E10] px-3.5 py-2 text-xs"
-                          >
-                            <span className="flex items-center gap-2 font-medium text-[#F4F3EE]">
-                              <Users size={13} className="text-amber-400" />
-                              {g.name}
-                            </span>
-                            <span className="flex items-center gap-1.5 text-[#9A9890]">
-                              <Lock size={11} />
-                              {g.member_count}/5
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="max-h-32 space-y-1.5 overflow-y-auto">
+                      {room.groups.map((g) => (
+                        <div key={g.id} className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs">
+                          <span className="flex items-center gap-2 font-semibold text-[#F4F2EA]">
+                            <Users size={13} className="text-emerald-300" />
+                            {g.name}
+                          </span>
+                          <span className="flex items-center gap-1 font-mono text-[10px] text-[#9DB5AA]">
+                            <Lock size={11} />
+                            {g.member_count}/5
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
-
                   <div>
-                    <label className="text-[11px] uppercase tracking-wider text-[#9A9890]">
-                      4-Character Group PIN *
-                    </label>
+                    <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">4-Char Squad PIN *</label>
                     <input
                       required
                       maxLength={4}
                       value={joinPin}
                       onChange={(e) => setJoinPin(e.target.value.toUpperCase())}
                       placeholder="7A9X"
-                      className="mt-1 w-full rounded-xl border border-amber-500/35 bg-[#0E0E10] px-4 py-2.5 font-mono text-base font-semibold uppercase tracking-[0.28em] text-amber-400 outline-none focus:border-amber-500"
+                      className="forest-input mt-1 w-full rounded-xl border-amber-400/40 px-4 py-3 font-mono text-base font-bold uppercase tracking-[0.28em] text-amber-300"
                     />
                   </div>
-
                   {error && (
-                    <div className="flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-200">
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 text-xs font-medium text-rose-200">
                       <AlertCircle size={14} className="mt-0.5 shrink-0" />
                       <span>{error}</span>
                     </div>
                   )}
-
                   <button
                     disabled={busy}
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-500 py-3 text-sm font-medium text-[#0E0E10] transition hover:brightness-110 disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-2 rounded-full bg-amber-400 py-3.5 text-sm font-bold text-[#07120E] transition hover:bg-amber-300 disabled:opacity-40"
                   >
                     {busy && <Loader2 size={15} className="animate-spin" />}
-                    Verify PIN &amp; Join Team
+                    Join Squad
                   </button>
                 </form>
               )}
