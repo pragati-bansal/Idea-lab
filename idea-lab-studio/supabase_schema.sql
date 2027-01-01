@@ -15,6 +15,7 @@ create extension if not exists pgcrypto;
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at := now();
@@ -101,6 +102,12 @@ create table if not exists public.workshop_rooms (
 alter table public.workshop_rooms add column if not exists swap_phase text not null default 'brief';
 alter table public.workshop_rooms add column if not exists swap_map jsonb not null default '{}'::jsonb;
 alter table public.workshop_rooms add column if not exists gm_state jsonb not null default '{}'::jsonb;
+
+-- Bound JSONB payload sizes to prevent bloat / DoS
+alter table public.workshop_rooms drop constraint if exists workshop_rooms_swap_map_size_check;
+alter table public.workshop_rooms add constraint workshop_rooms_swap_map_size_check check (pg_column_size(swap_map) <= 16384);
+alter table public.workshop_rooms drop constraint if exists workshop_rooms_gm_state_size_check;
+alter table public.workshop_rooms add constraint workshop_rooms_gm_state_size_check check (pg_column_size(gm_state) <= 4096);
 
 drop trigger if exists trg_workshop_rooms_updated_at on public.workshop_rooms;
 create trigger trg_workshop_rooms_updated_at
@@ -209,12 +216,24 @@ alter table public.groups enable row level security;
 alter table public.group_members enable row level security;
 alter table public.pin_attempts enable row level security;
 
--- profiles: users can ONLY read their own row; zero client INSERT/UPDATE/DELETE (prevents self-promotion)
+-- profiles: users can ONLY read their own row; explicit deny on client INSERT/UPDATE/DELETE (prevents self-promotion)
 drop policy if exists "profiles_read_own" on public.profiles;
 drop policy if exists "profiles_no_write" on public.profiles;
+drop policy if exists "profiles_deny_insert" on public.profiles;
+drop policy if exists "profiles_deny_update" on public.profiles;
+drop policy if exists "profiles_deny_delete" on public.profiles;
 create policy "profiles_read_own" on public.profiles
   for select to authenticated
   using (id = auth.uid());
+create policy "profiles_deny_insert" on public.profiles
+  for insert to anon, authenticated
+  with check (false);
+create policy "profiles_deny_update" on public.profiles
+  for update to anon, authenticated
+  using (false) with check (false);
+create policy "profiles_deny_delete" on public.profiles
+  for delete to anon, authenticated
+  using (false);
 
 -- workshop_rooms: ONLY authenticated users with profiles.role = 'teacher' can SELECT/INSERT/UPDATE/DELETE their rooms
 drop policy if exists "workshop_rooms_teacher_select" on public.workshop_rooms;
@@ -247,11 +266,12 @@ create policy "groups_no_direct" on public.groups for all using (false) with che
 create policy "members_no_direct" on public.group_members for all using (false) with check (false);
 create policy "pin_attempts_no_direct" on public.pin_attempts for all using (false) with check (false);
 
--- Internal token hash helper
+-- Internal token hash helper (pinned search_path)
 create or replace function public._hash_tok(p_token text)
 returns text
 language sql
 immutable
+set search_path = public, extensions
 as $$
   select encode(digest(coalesce(p_token, ''), 'sha256'), 'hex');
 $$;
@@ -304,7 +324,6 @@ begin
     'active_constraint', v_room.active_constraint,
     'swap_phase', v_room.swap_phase,
     'gm_state', coalesce(v_room.gm_state, '{}'::jsonb),
-    'created_by', v_room.created_by,
     'created_at', v_room.created_at,
     'updated_at', v_room.updated_at,
     'groups', v_groups
@@ -323,7 +342,7 @@ declare
   v_room public.workshop_rooms;
   v_groups jsonb;
 begin
-  if not public.is_teacher() then
+  if auth.uid() is null or not public.is_teacher() then
     return jsonb_build_object('error', 'Faculty role required.');
   end if;
 
@@ -372,9 +391,10 @@ declare
   v_n integer;
   v_i integer;
   v_tmp uuid;
+  v_incomplete integer := 0;
   v_map jsonb := '{}'::jsonb;
 begin
-  if not public.is_teacher() then
+  if auth.uid() is null or not public.is_teacher() then
     return jsonb_build_object('error', 'Faculty role required.');
   end if;
 
@@ -385,20 +405,26 @@ begin
   end if;
 
   if p_action = 'swap' then
-    -- Prefer teams marked readyToSwap; fall back to all teams if at least 2 exist
+    if v_room.swap_phase <> 'brief' then
+      return jsonb_build_object('error', 'Swap can only run from Level 1.');
+    end if;
+
     select array_agg(id order by random()) into v_ids
     from public.groups
-    where room_id = v_room.id and coalesce((workspace_state->>'readyToSwap')::boolean, false) = true;
-
-    if coalesce(array_length(v_ids, 1), 0) < 2 then
-      select array_agg(id order by random()) into v_ids
-      from public.groups
-      where room_id = v_room.id;
-    end if;
+    where room_id = v_room.id;
 
     v_n := coalesce(array_length(v_ids, 1), 0);
     if v_n < 2 then
       return jsonb_build_object('error', 'At least 2 teams are required to run a random swap.');
+    end if;
+
+    -- Server-side gate lock: every team must mark readyToSwap = true
+    select count(*) into v_incomplete
+    from public.groups
+    where room_id = v_room.id
+      and coalesce((workspace_state->>'readyToSwap')::boolean, false) = false;
+    if v_incomplete > 0 then
+      return jsonb_build_object('error', format('Waiting for %s team(s) to finish Level 1.', v_incomplete));
     end if;
 
     -- Guaranteed derangement: rotate shuffled array by 1 so no team ever receives its own brief
@@ -418,14 +444,37 @@ begin
     returning * into v_room;
 
   elsif p_action = 'return' then
-    if v_room.swap_map = '{}'::jsonb then
+    if v_room.swap_phase <> 'swapped' or v_room.swap_map = '{}'::jsonb then
       return jsonb_build_object('error', 'Run Random Swap before back-swapping.');
     end if;
+
+    -- Server-side gate lock: every team must complete Level 2 build
+    select count(*) into v_incomplete
+    from public.groups
+    where room_id = v_room.id
+      and (workspace_state->'awards'->'build') is null;
+    if v_incomplete > 0 then
+      return jsonb_build_object('error', format('Waiting for %s team(s) to finish Level 2.', v_incomplete));
+    end if;
+
     update public.workshop_rooms set swap_phase = 'returned'
     where id = v_room.id
     returning * into v_room;
 
   elsif p_action = 'complete' then
+    if v_room.swap_phase <> 'returned' then
+      return jsonb_build_object('error', 'Complete Level 2 and Level 3 before finishing.');
+    end if;
+
+    -- Server-side gate lock: every team must complete final review
+    select count(*) into v_incomplete
+    from public.groups
+    where room_id = v_room.id
+      and coalesce((workspace_state->'review'->>'completed')::boolean, false) = false;
+    if v_incomplete > 0 then
+      return jsonb_build_object('error', format('Waiting for %s team(s) to finish Level 3.', v_incomplete));
+    end if;
+
     update public.workshop_rooms set swap_phase = 'completed', is_locked = true
     where id = v_room.id
     returning * into v_room;
@@ -468,16 +517,16 @@ begin
   if v_pin !~ '^[A-Z2-9]{4}$' then
     return jsonb_build_object('error', 'Invalid group PIN format.');
   end if;
-  if char_length(v_gname) < 2 or char_length(v_gname) > 60 then
+  if char_length(v_gname) < 2 or char_length(v_gname) > 60 or v_gname !~ '[A-Za-z0-9]' then
     return jsonb_build_object('error', 'Team name must be 2–60 characters.');
   end if;
-  if char_length(v_sname) < 2 or char_length(v_sname) > 80 then
-    return jsonb_build_object('error', 'Student name must be 2–80 characters.');
+  if v_sname !~ '^[A-Za-z][A-Za-z .''-]{1,79}$' then
+    return jsonb_build_object('error', 'Student name must start with a letter (2–80 characters).');
   end if;
   if char_length(v_roll) > 40 then
     return jsonb_build_object('error', 'Roll number is too long.');
   end if;
-  if char_length(coalesce(p_session_token, '')) < 24 then
+  if char_length(coalesce(p_session_token, '')) < 24 or char_length(coalesce(p_session_token, '')) > 128 then
     return jsonb_build_object('error', 'Invalid session token.');
   end if;
 
@@ -494,7 +543,7 @@ begin
   end if;
 
   insert into public.groups (room_id, name, join_pin, current_step, workspace_state)
-  values (v_room.id, v_gname, v_pin, 1, '{}'::jsonb)
+  values (v_room.id, v_gname, v_pin, 0, '{}'::jsonb)
   returning * into v_group;
 
   insert into public.group_members (group_id, room_id, student_name, roll_no, session_token_hash, is_leader)
@@ -528,13 +577,13 @@ begin
   if v_pin !~ '^[A-Z2-9]{4}$' then
     return jsonb_build_object('error', 'Enter a valid 4-character Group PIN.');
   end if;
-  if char_length(v_sname) < 2 or char_length(v_sname) > 80 then
-    return jsonb_build_object('error', 'Student name must be 2–80 characters.');
+  if v_sname !~ '^[A-Za-z][A-Za-z .''-]{1,79}$' then
+    return jsonb_build_object('error', 'Student name must start with a letter (2–80 characters).');
   end if;
   if char_length(v_roll) > 40 then
     return jsonb_build_object('error', 'Roll number is too long.');
   end if;
-  if char_length(coalesce(p_session_token, '')) < 24 then
+  if char_length(coalesce(p_session_token, '')) < 24 or char_length(coalesce(p_session_token, '')) > 128 then
     return jsonb_build_object('error', 'Invalid session token.');
   end if;
 
@@ -688,6 +737,9 @@ set search_path = public
 as $$
 declare
   v_member public.group_members;
+  v_group public.groups;
+  v_room public.workshop_rooms;
+  v_state jsonb := coalesce(p_workspace_state, '{}'::jsonb);
   v_updated timestamptz;
 begin
   select * into v_member from public.group_members
@@ -696,15 +748,46 @@ begin
     return jsonb_build_object('error', 'Unauthorized session.');
   end if;
 
-  if pg_column_size(coalesce(p_workspace_state, '{}'::jsonb)) > 131072 then
+  select * into v_group from public.groups where id = v_member.group_id and room_id = v_member.room_id;
+  select * into v_room from public.workshop_rooms where id = v_member.room_id;
+  if v_group.id is null or v_room.id is null or v_room.expires_at <= now() then
+    return jsonb_build_object('error', 'Room expired or unavailable.');
+  end if;
+
+  if v_room.swap_phase = 'completed' then
+    return jsonb_build_object('error', 'This session is completed and locked.');
+  end if;
+
+  if coalesce((v_room.gm_state->>'frozen')::boolean, false) = true then
+    return jsonb_build_object('error', 'Room is temporarily frozen by the teacher.');
+  end if;
+
+  if jsonb_typeof(v_state) <> 'object' then
+    return jsonb_build_object('error', 'Invalid workspace payload.');
+  end if;
+
+  if pg_column_size(v_state) > 131072 then
     return jsonb_build_object('error', 'Workspace state exceeds maximum allowed size (128 KB).');
+  end if;
+
+  -- Basic flood throttle (debounced client saves every 800ms)
+  if v_group.updated_at > now() - interval '250 milliseconds' then
+    return jsonb_build_object('error', 'Saving too quickly. Please wait a moment.');
+  end if;
+
+  -- Prevent client-side tampering with economy counters beyond sensible caps
+  if v_state ? 'sparks' then
+    v_state := jsonb_set(v_state, '{sparks}', to_jsonb(greatest(0, least(2000, coalesce((v_state->>'sparks')::integer, 0)))), true);
+  end if;
+  if v_state ? 'vaultKeys' then
+    v_state := jsonb_set(v_state, '{vaultKeys}', to_jsonb(greatest(0, least(50, coalesce((v_state->>'vaultKeys')::integer, 0)))), true);
   end if;
 
   update public.groups
   set current_step = greatest(0, least(10, coalesce(p_current_step, 0))),
-      workspace_state = coalesce(p_workspace_state, '{}'::jsonb),
+      workspace_state = v_state,
       updated_at = now()
-  where id = v_member.group_id
+  where id = v_member.group_id and room_id = v_member.room_id
   returning updated_at into v_updated;
 
   return jsonb_build_object('ok', true, 'updated_at', v_updated);
@@ -733,7 +816,7 @@ declare
   v_dk integer := greatest(-5, least(10, coalesce(p_add_keys, 0)));
   v_rev bigint := (extract(epoch from now()) * 1000)::bigint;
 begin
-  if not public.is_teacher() then
+  if auth.uid() is null or not public.is_teacher() then
     return jsonb_build_object('error', 'Faculty role required.');
   end if;
 
@@ -774,6 +857,9 @@ security definer
 set search_path = public
 as $$
 begin
+  if char_length(coalesce(p_session_token, '')) < 24 or char_length(coalesce(p_session_token, '')) > 128 then
+    return jsonb_build_object('ok', false);
+  end if;
   delete from public.group_members where session_token_hash = public._hash_tok(p_session_token);
   return jsonb_build_object('ok', true);
 end;

@@ -93,6 +93,16 @@ function normEmpathy(raw) {
   };
 }
 
+function safePlainMap(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export function normalizeWorkspace(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const client = src.client && typeof src.client === 'object' ? src.client : {};
@@ -110,9 +120,9 @@ export function normalizeWorkspace(raw) {
     phase,
     maxPhase,
     readyToSwap: Boolean(src.readyToSwap),
-    sparks: Math.max(0, Number(src.sparks ?? 10) || 0),
-    vaultKeys: Math.max(0, Number(src.vaultKeys ?? 2) || 0),
-    awards: src.awards && typeof src.awards === 'object' ? src.awards : {},
+    sparks: Math.max(0, Math.min(2000, Number(src.sparks ?? 10) || 0)),
+    vaultKeys: Math.max(0, Math.min(50, Number(src.vaultKeys ?? 2) || 0)),
+    awards: safePlainMap(src.awards),
     persona: {
       name: typeof persona.name === 'string' ? persona.name : '',
       trait: typeof persona.trait === 'string' ? persona.trait : 'Curious',
@@ -149,13 +159,13 @@ export function normalizeWorkspace(raw) {
         customParts: Array.isArray(model3d.customParts) ? model3d.customParts : [],
         elecObjects: Array.isArray(model3d.elecObjects) ? model3d.elecObjects : [],
         sceneObjects: Array.isArray(model3d.sceneObjects) ? model3d.sceneObjects : [],
-        partQty: model3d.partQty && typeof model3d.partQty === 'object' ? model3d.partQty : {},
-        partOffsets: model3d.partOffsets && typeof model3d.partOffsets === 'object' ? model3d.partOffsets : {},
-        partScales: model3d.partScales && typeof model3d.partScales === 'object' ? model3d.partScales : {},
+        partQty: safePlainMap(model3d.partQty),
+        partOffsets: safePlainMap(model3d.partOffsets),
+        partScales: safePlainMap(model3d.partScales),
       },
     },
     review: {
-      pointerStatus: review.pointerStatus && typeof review.pointerStatus === 'object' ? review.pointerStatus : {},
+      pointerStatus: safePlainMap(review.pointerStatus),
       mistakes: Array.isArray(review.mistakes) && review.mistakes.length ? review.mistakes.map(String) : [''],
       feedback: typeof review.feedback === 'string' ? review.feedback : '',
       completed: Boolean(review.completed),
@@ -203,11 +213,13 @@ export function findSolverForClient(swapMap = {}, clientGroupId) {
 }
 
 export function parseFigmaEmbed(raw = '') {
-  const trimmed = String(raw || '').trim();
+  const trimmed = String(raw || '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
   if (!trimmed) return { valid: false, empty: true, embedUrl: '', openUrl: '' };
+  if (trimmed.length > 2048) return { valid: false, empty: false, error: 'URL is too long.' };
   try {
     const u = new URL(trimmed);
     if (u.protocol !== 'https:') return { valid: false, empty: false, error: 'Use an https:// Figma link.' };
+    if (u.username || u.password) return { valid: false, empty: false, error: 'URL must not contain credentials.' };
     const host = u.hostname.toLowerCase();
     const isFigmaHost = host === 'www.figma.com' || host === 'figma.com' || host === 'embed.figma.com';
     if (!isFigmaHost) return { valid: false, empty: false, error: 'Link must be from figma.com.' };

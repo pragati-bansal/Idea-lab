@@ -5,7 +5,10 @@ const SUPA_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/
 const SUPA_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 const AUTH_STORAGE_KEY = 'gridwork-supa-auth-v1';
 
-export const HAS_SUPA_AUTH = Boolean(SUPA_URL && SUPA_KEY);
+const IS_SAFE_SUPA_URL =
+  /^https:\/\//i.test(SUPA_URL) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(SUPA_URL);
+
+export const HAS_SUPA_AUTH = Boolean(SUPA_URL && SUPA_KEY && IS_SAFE_SUPA_URL);
 
 function baseHeaders(accessToken = '') {
   const h = {
@@ -25,7 +28,14 @@ export function loadStoredAuth() {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed?.access_token && parsed?.user?.id ? parsed : null;
+    if (!parsed?.access_token || !parsed?.user?.id) return null;
+    // Drop completely expired sessions with no refresh token
+    const now = Math.floor(Date.now() / 1000);
+    if (parsed.expires_at && Number(parsed.expires_at) <= now && !parsed.refresh_token) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -50,7 +60,7 @@ export async function signInWithPassword(email, password) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return { error: data?.error_description || data?.msg || 'Invalid email or password.' };
+      return { error: res.status === 429 ? 'Too many attempts. Please wait a minute.' : 'Invalid email or password.' };
     }
     const stored = {
       access_token: data.access_token,
@@ -79,7 +89,7 @@ export async function signUpWithEmail(email, password, fullName = '') {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return { error: data?.msg || data?.error_description || 'Could not create account.' };
+      return { error: res.status === 429 ? 'Too many requests. Please wait a minute.' : 'Unable to create account with these details.' };
     }
     // If email confirmation is disabled, Supabase returns an access_token immediately
     if (data?.access_token && data?.user?.id) {

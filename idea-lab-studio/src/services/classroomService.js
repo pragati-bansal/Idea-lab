@@ -164,7 +164,20 @@ export async function updateWorkshopRoom(accessToken, roomId, patch) {
   const allowed = {};
   if (typeof patch.is_locked === 'boolean') allowed.is_locked = patch.is_locked;
   if ('active_constraint' in patch) allowed.active_constraint = patch.active_constraint || null;
-  if (patch.gm_state && typeof patch.gm_state === 'object' && !Array.isArray(patch.gm_state)) allowed.gm_state = patch.gm_state;
+  if (patch.gm_state && typeof patch.gm_state === 'object' && !Array.isArray(patch.gm_state)) {
+    const cleanGm = {};
+    if ('frozen' in patch.gm_state) cleanGm.frozen = Boolean(patch.gm_state.frozen);
+    if ('unlockAllSectors' in patch.gm_state) cleanGm.unlockAllSectors = Boolean(patch.gm_state.unlockAllSectors);
+    if ('twist' in patch.gm_state) {
+      const allowedTwists = new Set(['budget30', 'offline', 'rotate', 'audit', 'time', 'power']);
+      cleanGm.twist = allowedTwists.has(patch.gm_state.twist) ? patch.gm_state.twist : null;
+    }
+    if ('timerEnd' in patch.gm_state) {
+      const n = Number(patch.gm_state.timerEnd);
+      cleanGm.timerEnd = Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+    }
+    if (JSON.stringify(cleanGm).length <= 4096) allowed.gm_state = cleanGm;
+  }
   if (typeof patch.title === 'string' && patch.title.trim().length >= 3) allowed.title = patch.title.trim().slice(0, 120);
 
   if (HAS_SUPABASE) {
@@ -224,18 +237,28 @@ export async function triggerRoomSwap(accessToken, roomId, action) {
   if (!room) return { error: 'Room not found.' };
   const roomGroups = db.groups.filter((g) => g.room_id === roomId);
   if (action === 'swap') {
-    const ready = roomGroups.filter((g) => g.workspace_state?.readyToSwap);
-    const pool = ready.length >= 2 ? ready : roomGroups;
-    if (pool.length < 2) return { error: 'At least 2 teams are required to run a random swap.' };
-    room.swap_map = computeDerangement(pool.map((g) => g.id));
+    if ((room.swap_phase || 'brief') !== 'brief') {
+      return { error: 'Swap can only run from Level 1.' };
+    }
+    if (roomGroups.length < 2) return { error: 'At least 2 teams are required to run a random swap.' };
+    const incomplete = roomGroups.filter((g) => !g.workspace_state?.readyToSwap).length;
+    if (incomplete > 0) return { error: `Waiting for ${incomplete} team(s) to finish Level 1.` };
+    room.swap_map = computeDerangement(roomGroups.map((g) => g.id));
     room.swap_phase = 'swapped';
     room.is_locked = true;
   } else if (action === 'return') {
-    if (!room.swap_map || !Object.keys(room.swap_map).length) {
+    if (room.swap_phase !== 'swapped' || !room.swap_map || !Object.keys(room.swap_map).length) {
       return { error: 'Run Random Swap before back-swapping.' };
     }
+    const incomplete = roomGroups.filter((g) => !g.workspace_state?.awards?.build).length;
+    if (incomplete > 0) return { error: `Waiting for ${incomplete} team(s) to finish Level 2.` };
     room.swap_phase = 'returned';
   } else if (action === 'complete') {
+    if (room.swap_phase !== 'returned') {
+      return { error: 'Complete Level 2 and Level 3 before finishing.' };
+    }
+    const incomplete = roomGroups.filter((g) => !g.workspace_state?.review?.completed).length;
+    if (incomplete > 0) return { error: `Waiting for ${incomplete} team(s) to finish Level 3.` };
     room.swap_phase = 'completed';
     room.is_locked = true;
   } else if (action === 'reset') {
@@ -301,47 +324,8 @@ export async function getTeacherRoomGroups(accessToken, roomId) {
 }
 
 // ---------- Unified API ----------
-export async function createRoom({ title, teacherName, facultyPasscode = '' }) {
-  const code = randomCode(6);
-  const teacherToken = randomToken();
-
-  if (HAS_SUPABASE) {
-    const data = await rpc('create_room', {
-      p_title: title,
-      p_teacher_name: teacherName,
-      p_code: code,
-      p_teacher_token: teacherToken,
-      p_faculty_passcode: String(facultyPasscode || '').trim(),
-    });
-    if (data?.error) return { error: data.error };
-    return { room: data, teacherToken };
-  }
-
-  const db = readLocalDb();
-  const room = {
-    id: 'rm_' + Date.now(),
-    code,
-    title: title.trim(),
-    teacher_name: teacherName.trim(),
-    teacher_token: teacherToken,
-    is_locked: false,
-    active_constraint: null,
-    created_at: new Date().toISOString(),
-  };
-  db.rooms.push(room);
-  writeLocalDb(db);
-  return {
-    room: {
-      id: room.id,
-      code: room.code,
-      title: room.title,
-      teacher_name: room.teacher_name,
-      is_locked: room.is_locked,
-      active_constraint: room.active_constraint,
-      created_at: room.created_at,
-    },
-    teacherToken,
-  };
+export async function createRoom() {
+  return { error: 'Anonymous room creation is disabled. Sign in with a verified teacher account.' };
 }
 
 export async function lookupRoom(code) {
@@ -604,65 +588,14 @@ export async function leaveGroup(sessionToken) {
   return { ok: true };
 }
 
-export async function getTeacherDashboard(teacherToken) {
-  if (!teacherToken) return { error: 'Missing teacher token.' };
-
-  if (HAS_SUPABASE) {
-    return rpc('teacher_get_dashboard', { p_teacher_token: teacherToken });
-  }
-
-  const db = readLocalDb();
-  const room = db.rooms.find((r) => r.teacher_token === teacherToken);
-  if (!room) return { error: 'Unauthorized teacher token.' };
-  const groups = db.groups
-    .filter((g) => g.room_id === room.id)
-    .map((g) => ({
-      id: g.id,
-      name: g.name,
-      join_pin: g.join_pin,
-      current_step: g.current_step,
-      workspace_state: g.workspace_state,
-      updated_at: g.updated_at,
-      members: db.members
-        .filter((m) => m.group_id === g.id)
-        .map((m) => ({ id: m.id, student_name: m.student_name, roll_no: m.roll_no, is_leader: m.is_leader })),
-    }))
-    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
-
-  return {
-    room: {
-      id: room.id,
-      code: room.code,
-      title: room.title,
-      teacher_name: room.teacher_name,
-      is_locked: room.is_locked,
-      active_constraint: room.active_constraint,
-      created_at: room.created_at,
-    },
-    groups,
-  };
+export async function getTeacherDashboard() {
+  return { error: 'Legacy teacher token access is disabled. Sign in with a verified teacher account.' };
 }
 
-export async function setRoomLocked(teacherToken, isLocked) {
-  if (HAS_SUPABASE) {
-    return rpc('teacher_toggle_lock', { p_teacher_token: teacherToken, p_is_locked: isLocked });
-  }
-  const db = readLocalDb();
-  const room = db.rooms.find((r) => r.teacher_token === teacherToken);
-  if (!room) return { error: 'Unauthorized teacher token.' };
-  room.is_locked = isLocked;
-  writeLocalDb(db);
-  return { ok: true, is_locked: room.is_locked };
+export async function setRoomLocked() {
+  return { error: 'Legacy teacher token access is disabled. Sign in with a verified teacher account.' };
 }
 
-export async function setRoomConstraint(teacherToken, constraintId) {
-  if (HAS_SUPABASE) {
-    return rpc('teacher_set_constraint', { p_teacher_token: teacherToken, p_constraint: constraintId || '' });
-  }
-  const db = readLocalDb();
-  const room = db.rooms.find((r) => r.teacher_token === teacherToken);
-  if (!room) return { error: 'Unauthorized teacher token.' };
-  room.active_constraint = constraintId || null;
-  writeLocalDb(db);
-  return { ok: true, active_constraint: room.active_constraint };
+export async function setRoomConstraint() {
+  return { error: 'Legacy teacher token access is disabled. Sign in with a verified teacher account.' };
 }
