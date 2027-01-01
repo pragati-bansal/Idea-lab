@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Loader2, Users, Plus, KeyRound, AlertCircle, Lock } from 'lucide-react';
 import { lookupRoom, createGroup, joinGroup } from '../services/classroomService';
+import { validatePersonName, sanitizeText } from '../utils/security';
 
 export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
   const [phase, setPhase] = useState('room'); // 'room' | 'group'
@@ -19,10 +20,19 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
 
   const handleRoomSubmit = async (e) => {
     e.preventDefault();
-    if (!studentName.trim() || !roomCode.trim()) return;
+    const checkName = validatePersonName(studentName, 'Full name');
+    if (checkName.error) {
+      setError(checkName.error);
+      return;
+    }
+    const cleanCode = sanitizeText(roomCode, 6).toUpperCase().replace(/[^A-Z2-9]/g, '');
+    if (cleanCode.length < 4) {
+      setError('Enter a valid 6-character Room Code.');
+      return;
+    }
     setBusy(true);
     setError('');
-    const res = await lookupRoom(roomCode);
+    const res = await lookupRoom(cleanCode);
     setBusy(false);
     if (res?.error) {
       setError(res.error);
@@ -32,20 +42,26 @@ export default function StudentJoin({ defaultName = '', onBack, onJoined }) {
       setError('This classroom room is currently locked by the teacher.');
       return;
     }
+    setStudentName(checkName.value);
+    setRoomCode(cleanCode);
     setRoom(res);
     setPhase('group');
   };
 
   const handleCreateGroup = async (e) => {
     e.preventDefault();
-    if (!groupName.trim()) return;
+    const cleanTeam = sanitizeText(groupName, 60);
+    if (cleanTeam.length < 2) {
+      setError('Team name must be at least 2 characters.');
+      return;
+    }
     setBusy(true);
     setError('');
     const res = await createGroup({
       roomCode: room.code,
-      groupName: groupName.trim(),
+      groupName: cleanTeam,
       studentName: studentName.trim(),
-      rollNo: rollNo.trim(),
+      rollNo: sanitizeText(rollNo, 40),
     });
     setBusy(false);
     if (res?.error) {

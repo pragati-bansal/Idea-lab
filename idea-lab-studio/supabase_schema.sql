@@ -1,28 +1,108 @@
 -- =====================================================================
--- IDEA Lab Studio — HARDENED Supabase Schema (Strict RLS + Token Hashing)
+-- Gridwork — Supabase Auth + RBAC Schema (profiles + workshop_rooms RLS)
 -- Paste into: Supabase Dashboard -> SQL Editor -> Run
--- Safe to re-run on a fresh or existing project (non-destructive where possible).
+-- Safe to re-run on a fresh or existing project.
+--
+-- To grant Teacher access after a faculty member signs up via the app:
+--   update public.profiles
+--   set role = 'teacher'
+--   where email = 'faculty@college.edu';
 -- =====================================================================
 
 create extension if not exists pgcrypto;
 
--- 1. TABLES (tokens stored as SHA-256 hex hashes, NEVER plaintext)
-create table if not exists public.rooms (
+-- 1. SHARED UPDATED_AT AUDIT TRIGGER
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+-- 2. PROFILES (Linked to auth.users — role NEVER writable by clients)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null default '',
+  full_name text not null default '',
+  role text not null default 'student' check (role in ('student', 'teacher')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+-- Auto-create student profile on signup (ignores any client-supplied role metadata)
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    lower(coalesce(new.email, '')),
+    left(trim(coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, ''), '@', 1))), 80),
+    'student'
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Helper: checks whether caller is an authenticated teacher
+create or replace function public.is_teacher()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'teacher'
+  );
+$$;
+revoke all on function public.is_teacher() from public;
+grant execute on function public.is_teacher() to authenticated;
+
+-- 3. WORKSHOP_ROOMS (RBAC-protected + audit fields)
+create table if not exists public.workshop_rooms (
   id uuid primary key default gen_random_uuid(),
   code text unique not null check (code ~ '^[A-Z2-9]{6}$'),
-  title text not null check (char_length(trim(title)) between 2 and 120),
-  teacher_name text not null check (char_length(trim(teacher_name)) between 2 and 80),
-  teacher_token_hash text unique not null,
+  title text not null check (char_length(trim(title)) between 3 and 120 and title ~ '[A-Za-z]'),
+  teacher_name text not null check (char_length(trim(teacher_name)) between 2 and 80 and teacher_name ~ '^[A-Za-z][A-Za-z .''-]{1,79}$'),
+  created_by uuid references auth.users(id) on delete set null,
   is_locked boolean not null default false,
   active_constraint text default null check (
     active_constraint is null or active_constraint in ('budget30','offline','monsoon','powerout','noenglish')
   ),
-  created_at timestamptz not null default now()
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
+drop trigger if exists trg_workshop_rooms_updated_at on public.workshop_rooms;
+create trigger trg_workshop_rooms_updated_at
+  before update on public.workshop_rooms
+  for each row execute function public.set_updated_at();
+
+-- 4. STUDENT GROUPS & MEMBERS (Strictly scoped via hashed session_token)
 create table if not exists public.groups (
   id uuid primary key default gen_random_uuid(),
-  room_id uuid not null references public.rooms(id) on delete cascade,
+  room_id uuid not null,
   name text not null check (char_length(trim(name)) between 2 and 60),
   join_pin text not null check (join_pin ~ '^[A-Z2-9]{4}$'),
   current_step integer not null default 1 check (current_step between 1 and 10),
@@ -31,10 +111,42 @@ create table if not exists public.groups (
   unique (room_id, join_pin)
 );
 
+-- Safely ensure groups.room_id points to workshop_rooms (migrates old rooms FK if present)
+do $$
+declare
+  v_fk text;
+begin
+  if to_regclass('public.rooms') is not null then
+    insert into public.workshop_rooms (id, code, title, teacher_name, is_locked, active_constraint, created_at, updated_at)
+    select id, code, title, teacher_name, is_locked, active_constraint, created_at, coalesce(created_at, now())
+    from public.rooms
+    on conflict (id) do nothing;
+  end if;
+
+  for v_fk in
+    select con.conname
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace nsp on nsp.oid = rel.relnamespace
+    where nsp.nspname = 'public' and rel.relname = 'groups' and con.contype = 'f'
+  loop
+    execute format('alter table public.groups drop constraint if exists %I', v_fk);
+  end loop;
+
+  alter table public.groups
+    add constraint groups_room_id_fkey
+    foreign key (room_id) references public.workshop_rooms(id) on delete cascade;
+end $$;
+
+drop trigger if exists trg_groups_updated_at on public.groups;
+create trigger trg_groups_updated_at
+  before update on public.groups
+  for each row execute function public.set_updated_at();
+
 create table if not exists public.group_members (
   id uuid primary key default gen_random_uuid(),
   group_id uuid not null references public.groups(id) on delete cascade,
-  room_id uuid not null references public.rooms(id) on delete cascade,
+  room_id uuid not null references public.workshop_rooms(id) on delete cascade,
   student_name text not null check (char_length(trim(student_name)) between 2 and 80),
   roll_no text default '' check (char_length(roll_no) <= 40),
   session_token_hash text unique not null,
@@ -43,59 +155,87 @@ create table if not exists public.group_members (
   joined_at timestamptz not null default now()
 );
 
--- Brute-force / rate-limit tracking for 4-char Group PIN attempts
 create table if not exists public.pin_attempts (
   id bigserial primary key,
-  room_id uuid not null references public.rooms(id) on delete cascade,
+  room_id uuid not null references public.workshop_rooms(id) on delete cascade,
   attempted_at timestamptz not null default now()
 );
 
--- Safe migration helper if upgrading an earlier table using plaintext columns
+-- Drop old group_members.room_id FK to public.rooms if upgrading
 do $$
 begin
-  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='rooms' and column_name='teacher_token') then
-    alter table public.rooms add column if not exists teacher_token_hash text;
-    update public.rooms set teacher_token_hash = encode(digest(teacher_token, 'sha256'), 'hex') where teacher_token_hash is null;
-    alter table public.rooms alter column teacher_token_hash set not null;
-    alter table public.rooms drop column teacher_token;
+  if to_regclass('public.rooms') is not null then
+    alter table public.group_members drop constraint if exists group_members_room_id_fkey;
+    alter table public.group_members
+      add constraint group_members_room_id_fkey
+      foreign key (room_id) references public.workshop_rooms(id) on delete cascade;
+
+    alter table public.pin_attempts drop constraint if exists pin_attempts_room_id_fkey;
+    alter table public.pin_attempts
+      add constraint pin_attempts_room_id_fkey
+      foreign key (room_id) references public.workshop_rooms(id) on delete cascade;
   end if;
-  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='group_members' and column_name='session_token') then
-    alter table public.group_members add column if not exists session_token_hash text;
-    update public.group_members set session_token_hash = encode(digest(session_token, 'sha256'), 'hex') where session_token_hash is null;
-    alter table public.group_members alter column session_token_hash set not null;
-    alter table public.group_members drop column session_token;
-  end if;
-  if not exists (select 1 from information_schema.columns where table_schema='public' and table_name='group_members' and column_name='expires_at') then
-    alter table public.group_members add column expires_at timestamptz not null default (now() + interval '24 hours');
-  end if;
+exception when others then
+  -- ignore if already migrated
+  null;
 end $$;
 
--- 2. INDEXES
-create index if not exists idx_rooms_code on public.rooms(code);
-create index if not exists idx_rooms_teacher_hash on public.rooms(teacher_token_hash);
+-- 5. INDEXES
+create index if not exists idx_profiles_role on public.profiles(role);
+create index if not exists idx_workshop_rooms_code on public.workshop_rooms(code);
+create index if not exists idx_workshop_rooms_created_by on public.workshop_rooms(created_by);
 create index if not exists idx_groups_room_id on public.groups(room_id);
 create index if not exists idx_group_members_group_id on public.group_members(group_id);
 create index if not exists idx_group_members_room_id on public.group_members(room_id);
 create index if not exists idx_group_members_token_hash on public.group_members(session_token_hash);
 create index if not exists idx_pin_attempts_room_time on public.pin_attempts(room_id, attempted_at);
 
--- 3. STRICT ROW LEVEL SECURITY (Zero direct anon/authenticated table access)
-alter table public.rooms enable row level security;
+-- 6. STRICT ROW LEVEL SECURITY
+alter table public.profiles enable row level security;
+alter table public.workshop_rooms enable row level security;
 alter table public.groups enable row level security;
 alter table public.group_members enable row level security;
 alter table public.pin_attempts enable row level security;
 
-drop policy if exists "rooms_no_direct" on public.rooms;
+-- profiles: users can ONLY read their own row; zero client INSERT/UPDATE/DELETE (prevents self-promotion)
+drop policy if exists "profiles_read_own" on public.profiles;
+drop policy if exists "profiles_no_write" on public.profiles;
+create policy "profiles_read_own" on public.profiles
+  for select to authenticated
+  using (id = auth.uid());
+
+-- workshop_rooms: ONLY authenticated users with profiles.role = 'teacher' can SELECT/INSERT/UPDATE/DELETE their rooms
+drop policy if exists "workshop_rooms_teacher_select" on public.workshop_rooms;
+drop policy if exists "workshop_rooms_teacher_insert" on public.workshop_rooms;
+drop policy if exists "workshop_rooms_teacher_update" on public.workshop_rooms;
+drop policy if exists "workshop_rooms_teacher_delete" on public.workshop_rooms;
+
+create policy "workshop_rooms_teacher_select" on public.workshop_rooms
+  for select to authenticated
+  using (public.is_teacher() and created_by = auth.uid());
+
+create policy "workshop_rooms_teacher_insert" on public.workshop_rooms
+  for insert to authenticated
+  with check (public.is_teacher() and created_by = auth.uid());
+
+create policy "workshop_rooms_teacher_update" on public.workshop_rooms
+  for update to authenticated
+  using (public.is_teacher() and created_by = auth.uid())
+  with check (public.is_teacher() and created_by = auth.uid());
+
+create policy "workshop_rooms_teacher_delete" on public.workshop_rooms
+  for delete to authenticated
+  using (public.is_teacher() and created_by = auth.uid());
+
+-- groups / members / pin_attempts: zero direct table access (strictly via scoped RPCs)
 drop policy if exists "groups_no_direct" on public.groups;
 drop policy if exists "members_no_direct" on public.group_members;
 drop policy if exists "pin_attempts_no_direct" on public.pin_attempts;
-
-create policy "rooms_no_direct" on public.rooms for all using (false) with check (false);
 create policy "groups_no_direct" on public.groups for all using (false) with check (false);
 create policy "members_no_direct" on public.group_members for all using (false) with check (false);
 create policy "pin_attempts_no_direct" on public.pin_attempts for all using (false) with check (false);
 
--- Internal token hash helper (never exposed publicly)
+-- Internal token hash helper
 create or replace function public._hash_tok(p_token text)
 returns text
 language sql
@@ -105,54 +245,14 @@ as $$
 $$;
 revoke all on function public._hash_tok(text) from public, anon, authenticated;
 
--- 4. SCOPED RPC FUNCTIONS
+-- Remove old anonymous room-creation RPCs so nobody can bypass Supabase Auth RBAC
+drop function if exists public.create_room(text, text, text, text);
+drop function if exists public.create_room(text, text, text, text, text);
+drop function if exists public.teacher_get_dashboard(text);
+drop function if exists public.teacher_toggle_lock(text, boolean);
+drop function if exists public.teacher_set_constraint(text, text);
 
-create or replace function public.create_room(
-  p_title text,
-  p_teacher_name text,
-  p_code text,
-  p_teacher_token text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_room public.rooms;
-  v_code text := upper(trim(coalesce(p_code, '')));
-  v_title text := trim(coalesce(p_title, ''));
-  v_teacher text := trim(coalesce(p_teacher_name, ''));
-begin
-  if v_code !~ '^[A-Z2-9]{6}$' then
-    return jsonb_build_object('error', 'Invalid room code format.');
-  end if;
-  if char_length(v_title) < 2 or char_length(v_title) > 120 then
-    return jsonb_build_object('error', 'Workshop title must be 2–120 characters.');
-  end if;
-  if char_length(v_teacher) < 2 or char_length(v_teacher) > 80 then
-    return jsonb_build_object('error', 'Faculty name must be 2–80 characters.');
-  end if;
-  if char_length(coalesce(p_teacher_token, '')) < 24 then
-    return jsonb_build_object('error', 'Invalid session token.');
-  end if;
-
-  insert into public.rooms (code, title, teacher_name, teacher_token_hash)
-  values (v_code, v_title, v_teacher, public._hash_tok(p_teacher_token))
-  returning * into v_room;
-
-  return jsonb_build_object(
-    'id', v_room.id,
-    'code', v_room.code,
-    'title', v_room.title,
-    'teacher_name', v_room.teacher_name,
-    'is_locked', v_room.is_locked,
-    'active_constraint', v_room.active_constraint,
-    'created_at', v_room.created_at
-  );
-end;
-$$;
-
+-- 7. PUBLIC READ-ONLY ROOM PREVIEW & STUDENT LOOKUP (Zero mutations, zero private tokens)
 create or replace function public.get_room_public(p_code text)
 returns jsonb
 language plpgsql
@@ -160,7 +260,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_room public.rooms;
+  v_room public.workshop_rooms;
   v_groups jsonb;
   v_code text := upper(trim(coalesce(p_code, '')));
 begin
@@ -168,14 +268,15 @@ begin
     return jsonb_build_object('error', 'Invalid room code.');
   end if;
 
-  select * into v_room from public.rooms where code = v_code;
+  select * into v_room from public.workshop_rooms where code = v_code and expires_at > now();
   if v_room.id is null then
-    return jsonb_build_object('error', 'Room code not found.');
+    return jsonb_build_object('error', 'Room code not found or expired.');
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', g.id,
     'name', g.name,
+    'current_step', g.current_step,
     'member_count', (select count(*) from public.group_members m where m.group_id = g.id and m.expires_at > now())
   ) order by g.name), '[]'::jsonb)
   into v_groups
@@ -189,11 +290,61 @@ begin
     'teacher_name', v_room.teacher_name,
     'is_locked', v_room.is_locked,
     'active_constraint', v_room.active_constraint,
+    'created_by', v_room.created_by,
+    'created_at', v_room.created_at,
+    'updated_at', v_room.updated_at,
     'groups', v_groups
   );
 end;
 $$;
 
+-- 8. TEACHER-ONLY LIVE GROUPS READER (Enforces auth.uid() + role = 'teacher' + ownership)
+create or replace function public.teacher_get_room_groups(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_room public.workshop_rooms;
+  v_groups jsonb;
+begin
+  if not public.is_teacher() then
+    return jsonb_build_object('error', 'Faculty role required.');
+  end if;
+
+  select * into v_room from public.workshop_rooms
+  where id = p_room_id and created_by = auth.uid();
+  if v_room.id is null then
+    return jsonb_build_object('error', 'Room not found or not owned by your account.');
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', g.id,
+    'name', g.name,
+    'join_pin', g.join_pin,
+    'current_step', g.current_step,
+    'workspace_state', g.workspace_state,
+    'updated_at', g.updated_at,
+    'members', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', m.id,
+        'student_name', m.student_name,
+        'roll_no', m.roll_no,
+        'is_leader', m.is_leader
+      ) order by m.joined_at)
+      from public.group_members m where m.group_id = g.id and m.expires_at > now()
+    ), '[]'::jsonb)
+  ) order by g.updated_at desc), '[]'::jsonb)
+  into v_groups
+  from public.groups g
+  where g.room_id = v_room.id;
+
+  return jsonb_build_object('groups', v_groups);
+end;
+$$;
+
+-- 9. STUDENT SCOPED GROUP & WORKSPACE RPCs
 create or replace function public.create_group(
   p_room_code text,
   p_group_name text,
@@ -208,7 +359,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_room public.rooms;
+  v_room public.workshop_rooms;
   v_group public.groups;
   v_pin text := upper(trim(coalesce(p_join_pin, '')));
   v_gname text := trim(coalesce(p_group_name, ''));
@@ -231,12 +382,16 @@ begin
     return jsonb_build_object('error', 'Invalid session token.');
   end if;
 
-  select * into v_room from public.rooms where code = upper(trim(coalesce(p_room_code, '')));
+  select * into v_room from public.workshop_rooms
+  where code = upper(trim(coalesce(p_room_code, ''))) and expires_at > now();
   if v_room.id is null then
-    return jsonb_build_object('error', 'Room code not found.');
+    return jsonb_build_object('error', 'Room code not found or expired.');
   end if;
   if v_room.is_locked then
     return jsonb_build_object('error', 'This room is locked by the teacher.');
+  end if;
+  if (select count(*) from public.groups where room_id = v_room.id) >= 30 then
+    return jsonb_build_object('error', 'Maximum number of teams (30) reached for this room.');
   end if;
 
   insert into public.groups (room_id, name, join_pin, current_step, workspace_state)
@@ -263,7 +418,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_room public.rooms;
+  v_room public.workshop_rooms;
   v_group public.groups;
   v_count integer;
   v_recent_fails integer;
@@ -284,15 +439,15 @@ begin
     return jsonb_build_object('error', 'Invalid session token.');
   end if;
 
-  select * into v_room from public.rooms where code = upper(trim(coalesce(p_room_code, '')));
+  select * into v_room from public.workshop_rooms
+  where code = upper(trim(coalesce(p_room_code, ''))) and expires_at > now();
   if v_room.id is null then
-    return jsonb_build_object('error', 'Room code not found.');
+    return jsonb_build_object('error', 'Room code not found or expired.');
   end if;
   if v_room.is_locked then
     return jsonb_build_object('error', 'This room is locked by the teacher.');
   end if;
 
-  -- Prune old failed attempts & throttle PIN brute-forcing (max 15 failed attempts / 5 min per room)
   delete from public.pin_attempts where attempted_at < now() - interval '15 minutes';
   select count(*) into v_recent_fails from public.pin_attempts
   where room_id = v_room.id and attempted_at > now() - interval '5 minutes';
@@ -327,7 +482,7 @@ as $$
 declare
   v_member public.group_members;
   v_group public.groups;
-  v_room public.rooms;
+  v_room public.workshop_rooms;
   v_members jsonb;
 begin
   select * into v_member from public.group_members
@@ -337,7 +492,7 @@ begin
   end if;
 
   select * into v_group from public.groups where id = v_member.group_id;
-  select * into v_room from public.rooms where id = v_member.room_id;
+  select * into v_room from public.workshop_rooms where id = v_member.room_id;
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', m.id,
@@ -412,7 +567,6 @@ begin
 end;
 $$;
 
--- Server-side token revocation on Leave Team
 create or replace function public.leave_group(p_session_token text)
 returns jsonb
 language plpgsql
@@ -425,121 +579,19 @@ begin
 end;
 $$;
 
-create or replace function public.teacher_get_dashboard(p_teacher_token text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_room public.rooms;
-  v_groups jsonb;
-begin
-  select * into v_room from public.rooms where teacher_token_hash = public._hash_tok(p_teacher_token);
-  if v_room.id is null then
-    return jsonb_build_object('error', 'Unauthorized teacher token.');
-  end if;
-
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'id', g.id,
-    'name', g.name,
-    'join_pin', g.join_pin,
-    'current_step', g.current_step,
-    'workspace_state', g.workspace_state,
-    'updated_at', g.updated_at,
-    'members', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', m.id,
-        'student_name', m.student_name,
-        'roll_no', m.roll_no,
-        'is_leader', m.is_leader
-      ) order by m.joined_at)
-      from public.group_members m where m.group_id = g.id and m.expires_at > now()
-    ), '[]'::jsonb)
-  ) order by g.updated_at desc), '[]'::jsonb)
-  into v_groups
-  from public.groups g
-  where g.room_id = v_room.id;
-
-  return jsonb_build_object(
-    'room', jsonb_build_object(
-      'id', v_room.id,
-      'code', v_room.code,
-      'title', v_room.title,
-      'teacher_name', v_room.teacher_name,
-      'is_locked', v_room.is_locked,
-      'active_constraint', v_room.active_constraint,
-      'created_at', v_room.created_at
-    ),
-    'groups', v_groups
-  );
-end;
-$$;
-
-create or replace function public.teacher_toggle_lock(p_teacher_token text, p_is_locked boolean)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_room public.rooms;
-begin
-  update public.rooms set is_locked = coalesce(p_is_locked, false)
-  where teacher_token_hash = public._hash_tok(p_teacher_token)
-  returning * into v_room;
-
-  if v_room.id is null then
-    return jsonb_build_object('error', 'Unauthorized teacher token.');
-  end if;
-  return jsonb_build_object('ok', true, 'is_locked', v_room.is_locked);
-end;
-$$;
-
-create or replace function public.teacher_set_constraint(p_teacher_token text, p_constraint text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_room public.rooms;
-  v_val text := nullif(trim(coalesce(p_constraint, '')), '');
-begin
-  if v_val is not null and v_val not in ('budget30','offline','monsoon','powerout','noenglish') then
-    return jsonb_build_object('error', 'Invalid constraint type.');
-  end if;
-
-  update public.rooms set active_constraint = v_val
-  where teacher_token_hash = public._hash_tok(p_teacher_token)
-  returning * into v_room;
-
-  if v_room.id is null then
-    return jsonb_build_object('error', 'Unauthorized teacher token.');
-  end if;
-  return jsonb_build_object('ok', true, 'active_constraint', v_room.active_constraint);
-end;
-$$;
-
--- Revoke PUBLIC default execute rights, then grant strictly to anon & authenticated
-revoke all on function public.create_room(text, text, text, text) from public;
+-- 10. FUNCTION PRIVILEGES
 revoke all on function public.get_room_public(text) from public;
+revoke all on function public.teacher_get_room_groups(uuid) from public;
 revoke all on function public.create_group(text, text, text, text, text, text) from public;
 revoke all on function public.join_group(text, text, text, text, text) from public;
 revoke all on function public.get_my_group(text) from public;
 revoke all on function public.update_my_group_workspace(text, integer, jsonb) from public;
 revoke all on function public.leave_group(text) from public;
-revoke all on function public.teacher_get_dashboard(text) from public;
-revoke all on function public.teacher_toggle_lock(text, boolean) from public;
-revoke all on function public.teacher_set_constraint(text, text) from public;
 
-grant execute on function public.create_room(text, text, text, text) to anon, authenticated;
 grant execute on function public.get_room_public(text) to anon, authenticated;
+grant execute on function public.teacher_get_room_groups(uuid) to authenticated;
 grant execute on function public.create_group(text, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.join_group(text, text, text, text, text) to anon, authenticated;
 grant execute on function public.get_my_group(text) to anon, authenticated;
 grant execute on function public.update_my_group_workspace(text, integer, jsonb) to anon, authenticated;
 grant execute on function public.leave_group(text) to anon, authenticated;
-grant execute on function public.teacher_get_dashboard(text) to anon, authenticated;
-grant execute on function public.teacher_toggle_lock(text, boolean) to anon, authenticated;
-grant execute on function public.teacher_set_constraint(text, text) to anon, authenticated;

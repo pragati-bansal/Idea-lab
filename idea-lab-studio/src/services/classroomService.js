@@ -67,30 +67,173 @@ function writeLocalDb(db) {
   }
 }
 
-// ---------- Supabase RPC Caller ----------
-async function rpc(name, params = {}) {
+// ---------- Supabase REST & RPC Helpers ----------
+function supaHeaders(accessToken = '', extra = {}) {
   const headers = {
     'Content-Type': 'application/json',
     apikey: SUPA_KEY,
+    ...extra,
   };
-  // Send Bearer header only for JWT anon keys (eyJ...); new sb_publishable_ keys authenticate via apikey.
-  if (SUPA_KEY.startsWith('eyJ')) {
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  } else if (SUPA_KEY.startsWith('eyJ')) {
     headers.Authorization = `Bearer ${SUPA_KEY}`;
   }
+  return headers;
+}
+
+async function rpc(name, params = {}, accessToken = '') {
   const res = await fetch(`${SUPA_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
-    headers,
+    headers: supaHeaders(accessToken),
     body: JSON.stringify(params),
   });
   if (!res.ok) {
     // Return generic error to client in production; avoid exposing internal database details
-    return { error: res.status === 429 ? 'Too many requests. Please wait a moment.' : 'Unable to reach classroom server. Please try again.' };
+    return { error: res.status === 429 ? 'Too many requests. Please wait a moment.' : res.status === 401 || res.status === 403 ? 'Faculty authorization required.' : 'Unable to reach classroom server. Please try again.' };
   }
   return res.json();
 }
 
+// ---------- Teacher RBAC Operations on public.workshop_rooms ----------
+export async function listTeacherRooms(accessToken) {
+  if (!HAS_SUPABASE) {
+    const db = readLocalDb();
+    return { rooms: db.rooms.map(({ teacher_token: _t, ...pub }) => pub) };
+  }
+  if (!accessToken) return { error: 'Please sign in as a teacher.' };
+  const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms?select=*&order=updated_at.desc`, {
+    headers: supaHeaders(accessToken),
+  });
+  if (!res.ok) {
+    return { error: res.status === 403 ? 'Teacher role required to access workshop rooms.' : 'Could not load workshop rooms.' };
+  }
+  const rooms = await res.json();
+  return { rooms: Array.isArray(rooms) ? rooms : [] };
+}
+
+export async function createWorkshopRoom(accessToken, { title, teacherName, userId }) {
+  const code = randomCode(6);
+  const nowIso = new Date().toISOString();
+
+  if (HAS_SUPABASE) {
+    if (!accessToken || !userId) return { error: 'Teacher sign-in required.' };
+    const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms`, {
+      method: 'POST',
+      headers: supaHeaders(accessToken, { Prefer: 'return=representation' }),
+      body: JSON.stringify({
+        code,
+        title: title.trim(),
+        teacher_name: teacherName.trim(),
+        created_by: userId,
+        is_locked: false,
+      }),
+    });
+    if (!res.ok) {
+      return { error: res.status === 403 || res.status === 401 ? 'Only authorized teachers can create workshop rooms.' : 'Could not create workshop room.' };
+    }
+    const rows = await res.json();
+    const room = Array.isArray(rows) ? rows[0] : rows;
+    return { room };
+  }
+
+  const db = readLocalDb();
+  const room = {
+    id: 'rm_' + Date.now(),
+    code,
+    title: title.trim(),
+    teacher_name: teacherName.trim(),
+    created_by: 'local-teacher',
+    teacher_token: randomToken(),
+    is_locked: false,
+    active_constraint: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  db.rooms.push(room);
+  writeLocalDb(db);
+  const { teacher_token: _t, ...pub } = room;
+  return { room: pub, teacherToken: room.teacher_token };
+}
+
+export async function updateWorkshopRoom(accessToken, roomId, patch) {
+  const allowed = {};
+  if (typeof patch.is_locked === 'boolean') allowed.is_locked = patch.is_locked;
+  if ('active_constraint' in patch) allowed.active_constraint = patch.active_constraint || null;
+  if (typeof patch.title === 'string' && patch.title.trim().length >= 3) allowed.title = patch.title.trim().slice(0, 120);
+
+  if (HAS_SUPABASE) {
+    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+      method: 'PATCH',
+      headers: supaHeaders(accessToken, { Prefer: 'return=representation' }),
+      body: JSON.stringify(allowed),
+    });
+    if (!res.ok) {
+      return { error: res.status === 403 || res.status === 401 ? 'Only the owning teacher can modify this room.' : 'Could not update room settings.' };
+    }
+    const rows = await res.json();
+    if (!Array.isArray(rows) || !rows.length) {
+      return { error: 'Room not found or unauthorized.' };
+    }
+    return { room: rows[0] };
+  }
+
+  const db = readLocalDb();
+  const room = db.rooms.find((r) => r.id === roomId);
+  if (!room) return { error: 'Room not found.' };
+  Object.assign(room, allowed, { updated_at: new Date().toISOString() });
+  writeLocalDb(db);
+  const { teacher_token: _t, ...pub } = room;
+  return { room: pub };
+}
+
+export async function deleteWorkshopRoom(accessToken, roomId) {
+  if (HAS_SUPABASE) {
+    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+      method: 'DELETE',
+      headers: supaHeaders(accessToken),
+    });
+    if (!res.ok) {
+      return { error: res.status === 403 || res.status === 401 ? 'Only the owning teacher can delete this room.' : 'Could not delete room.' };
+    }
+    return { ok: true };
+  }
+
+  const db = readLocalDb();
+  db.rooms = db.rooms.filter((r) => r.id !== roomId);
+  db.groups = db.groups.filter((g) => g.room_id !== roomId);
+  db.members = db.members.filter((m) => m.room_id !== roomId);
+  writeLocalDb(db);
+  return { ok: true };
+}
+
+export async function getTeacherRoomGroups(accessToken, roomId) {
+  if (HAS_SUPABASE) {
+    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    return rpc('teacher_get_room_groups', { p_room_id: roomId }, accessToken);
+  }
+  const db = readLocalDb();
+  const groups = db.groups
+    .filter((g) => g.room_id === roomId)
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      join_pin: g.join_pin,
+      current_step: g.current_step,
+      workspace_state: g.workspace_state,
+      updated_at: g.updated_at,
+      members: db.members
+        .filter((m) => m.group_id === g.id)
+        .map((m) => ({ id: m.id, student_name: m.student_name, roll_no: m.roll_no, is_leader: m.is_leader })),
+    }))
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+  return { groups };
+}
+
 // ---------- Unified API ----------
-export async function createRoom({ title, teacherName }) {
+export async function createRoom({ title, teacherName, facultyPasscode = '' }) {
   const code = randomCode(6);
   const teacherToken = randomToken();
 
@@ -100,6 +243,7 @@ export async function createRoom({ title, teacherName }) {
       p_teacher_name: teacherName,
       p_code: code,
       p_teacher_token: teacherToken,
+      p_faculty_passcode: String(facultyPasscode || '').trim(),
     });
     if (data?.error) return { error: data.error };
     return { room: data, teacherToken };
@@ -157,6 +301,9 @@ export async function lookupRoom(code) {
     teacher_name: room.teacher_name,
     is_locked: room.is_locked,
     active_constraint: room.active_constraint,
+    created_by: room.created_by || 'local-teacher',
+    created_at: room.created_at,
+    updated_at: room.updated_at || room.created_at,
     groups,
   };
 }

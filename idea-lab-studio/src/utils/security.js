@@ -24,6 +24,24 @@ export function sanitizeText(value, maxLen = 200) {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, maxLen);
 }
 
+// Strict validation for human names (blocks gibberish like "123456789ghj")
+export function validatePersonName(raw, label = 'Name') {
+  const clean = sanitizeText(String(raw || ''), 80);
+  if (clean.length < 2) return { error: `${label} must be at least 2 characters.` };
+  if (!/^[A-Za-z][A-Za-z .'-]{1,79}$/.test(clean)) {
+    return { error: `${label} should start with a letter and contain only letters, spaces, dots, or hyphens.` };
+  }
+  return { value: clean };
+}
+
+export function validateWorkshopTitle(raw) {
+  const clean = sanitizeText(String(raw || ''), 120);
+  if (clean.length < 3) return { error: 'Workshop title must be at least 3 characters.' };
+  const letters = (clean.match(/[A-Za-z]/g) || []).length;
+  if (letters < 3) return { error: 'Please enter a descriptive workshop title.' };
+  return { value: clean };
+}
+
 export function safeNumber(value, min = 0, max = 1000000, fallback = 0) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;

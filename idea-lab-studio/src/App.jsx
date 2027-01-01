@@ -53,6 +53,7 @@ import { GoogleSignInModal, AccountButton } from './components/GoogleAuth';
 import RoleGate from './components/RoleGate';
 import StudentJoin from './components/StudentJoin';
 import TeacherPortal from './components/TeacherPortal';
+import RoomPreview from './components/RoomPreview';
 import {
   loadSession,
   saveSession,
@@ -210,7 +211,12 @@ export default function App() {
     const h = window.location.hash || '#/';
     if (h.startsWith('#/teacher')) return 'teacher';
     if (h.startsWith('#/student')) return 'student';
+    if (h.startsWith('#/preview/')) return 'preview';
     return 'home';
+  });
+  const [previewCode, setPreviewCode] = useState(() => {
+    const h = window.location.hash || '';
+    return h.startsWith('#/preview/') ? h.replace('#/preview/', '').trim().toUpperCase().slice(0, 8) : '';
   });
   const [syncStatus, setSyncStatus] = useState(''); // '' | 'saving' | 'saved' | 'error'
   const [syncNote, setSyncNote] = useState('');
@@ -323,7 +329,10 @@ export default function App() {
       }
 
       if (!session || session.role === 'solo') {
-        if (h.startsWith('#/teacher')) {
+        if (h.startsWith('#/preview/')) {
+          setPreviewCode(h.replace('#/preview/', '').trim().toUpperCase().slice(0, 8));
+          setRoute('preview');
+        } else if (h.startsWith('#/teacher')) {
           if (session) {
             setSession(null);
             saveSession(null);
@@ -606,7 +615,14 @@ export default function App() {
 
   return (
     <AnimatePresence mode="wait">
-      {!session && route === 'teacher' ? (
+      {route === 'preview' && previewCode ? (
+        <RoomPreview
+          key={`preview-${previewCode}`}
+          code={previewCode}
+          onBack={() => { window.location.hash = '#/'; setRoute('home'); }}
+          onJoinStudent={() => { window.location.hash = '#/student'; setRoute('student'); }}
+        />
+      ) : !session && route === 'teacher' ? (
         <TeacherPortal
           key="teacher-create"
           session={null}
