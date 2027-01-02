@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { Lock, Check, ArrowRight, Backpack, LogOut, Flame, Sparkles, Clock } from 'lucide-react';
 import { CHECKPOINTS } from '../utils/gameEngine';
 import Atmosphere from './Atmosphere';
+import ThemeToggle from './ThemeToggle';
 
 export default function ForestMap({
   unlockedPhase = 0,
@@ -30,7 +31,7 @@ export default function ForestMap({
     .join(' ');
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden text-[#f7f4eb]">
+    <div className="relative flex min-h-screen w-full flex-col overflow-hidden text-[#f7f4eb]">
       {/* Rich full-screen illustrated forest backdrop */}
       <Atmosphere src="/images/forest-world.jpg" dim={0.34} />
 
@@ -55,6 +56,7 @@ export default function ForestMap({
               {timerLabel}
             </div>
           )}
+          <ThemeToggle compact />
           <button
             onClick={onOpenPack}
             className="forest-pill relative inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold text-[#f7f4eb] transition hover:border-amber-300/60"
@@ -76,8 +78,9 @@ export default function ForestMap({
       </header>
 
       {/* Full-screen Interactive World Map Canvas */}
-      <main className="relative z-10 mx-auto h-[calc(100vh-88px)] min-h-[580px] w-full max-w-7xl px-4 pb-8">
-        {/* Subtle progressive SVG lantern trail ONLY between unlocked nodes */}
+      <main className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pb-6">
+        <div className="relative min-h-[380px] w-full flex-1">
+          {/* Subtle progressive SVG lantern trail ONLY between unlocked nodes */}
         {visibleCheckpoints.length > 1 && (
           <svg
             viewBox="0 0 100 100"
@@ -88,16 +91,20 @@ export default function ForestMap({
               d={pathPoints}
               fill="none"
               stroke="rgba(245,185,66,0.22)"
-              strokeWidth="1.4"
+              strokeWidth="8"
               strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
             />
             <motion.path
               d={pathPoints}
               fill="none"
               stroke="#f5b942"
-              strokeWidth="0.45"
-              strokeDasharray="1.8 1.6"
+              strokeWidth="2.5"
+              strokeDasharray="6 6"
               strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
               initial={{ pathLength: 0 }}
               animate={{ pathLength: 1 }}
               transition={{ duration: 1.4, ease: 'easeOut' }}
@@ -105,7 +112,7 @@ export default function ForestMap({
           </svg>
         )}
 
-        {/* Waypoint Nodes — Locked future checkpoints shrouded in mystery fog */}
+        {/* Waypoint Nodes — Centered on the exact trail coordinates; labels hang below */}
         {CHECKPOINTS.map((cp) => {
           const isUnlocked = cp.id <= unlockedPhase;
           const isDone = completedPhases.includes(cp.id);
@@ -128,64 +135,68 @@ export default function ForestMap({
           }
 
           return (
-            <motion.div
+            <div
               key={cp.id}
-              initial={{ opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: cp.id * 0.08 }}
               className="absolute -translate-x-1/2 -translate-y-1/2"
               style={{ left: `${cp.x}%`, top: `${cp.y}%` }}
             >
-              {isUnlocked ? (
-                <button
-                  onClick={() => onEnterMission(cp.id)}
-                  className="group relative flex flex-col items-center focus:outline-none"
-                >
-                  <span
-                    className={`grid place-items-center rounded-full border-2 font-display transition duration-300 group-hover:scale-110 ${
-                      isActive
-                        ? 'stone-pulse h-16 w-16 border-amber-300 bg-[#0d1f15]/90 text-xl text-amber-300 sm:h-20 sm:w-20 sm:text-2xl'
-                        : isDone
-                        ? 'h-14 w-14 border-emerald-400/80 bg-[#0b231a]/90 text-emerald-300 shadow-[0_0_24px_rgba(52,211,153,0.35)] sm:h-16 sm:w-16'
-                        : 'h-14 w-14 border-amber-300/65 bg-[#0d1f15]/85 text-lg text-amber-200 sm:h-16 sm:w-16'
-                    }`}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ delay: cp.id * 0.08 }}
+              >
+                {isUnlocked ? (
+                  <button
+                    onClick={() => onEnterMission(cp.id)}
+                    className="group relative flex items-center justify-center focus:outline-none"
                   >
-                    {isDone ? <Check size={24} strokeWidth={2.8} /> : cp.code}
-                  </span>
+                    <span
+                      className={`grid place-items-center rounded-full border-2 font-display transition duration-300 group-hover:scale-110 ${
+                        isActive
+                          ? 'stone-pulse h-16 w-16 border-amber-300 bg-[#0d1f15]/95 text-xl text-amber-300 sm:h-20 sm:w-20 sm:text-2xl'
+                          : isDone
+                          ? 'h-14 w-14 border-emerald-400/80 bg-[#0b231a]/95 text-emerald-300 shadow-[0_0_24px_rgba(52,211,153,0.35)] sm:h-16 sm:w-16'
+                          : 'h-14 w-14 border-amber-300/65 bg-[#0d1f15]/90 text-lg text-amber-200 sm:h-16 sm:w-16'
+                      }`}
+                    >
+                      {isDone ? <Check size={24} strokeWidth={2.8} /> : cp.code}
+                    </span>
 
-                  <span
-                    className={`mt-3 whitespace-nowrap rounded-full border px-4 py-1 text-sm font-bold backdrop-blur-md transition sm:text-base ${
-                      isActive
-                        ? 'border-amber-300/70 bg-[#071510]/90 text-amber-200'
-                        : 'border-emerald-300/35 bg-[#071510]/80 text-[#f7f4eb]'
-                    }`}
-                  >
-                    {cp.name}
-                  </span>
-                </button>
-              ) : (
-                // Immediate next locked mission — veiled mystery silhouette
-                <div className="relative flex flex-col items-center opacity-75">
-                  <div className="pointer-events-none absolute -inset-10 rounded-full bg-[#06120e]/75 blur-xl" />
-                  <span className="relative grid h-14 w-14 place-items-center rounded-full border border-dashed border-emerald-200/30 bg-[#06120e]/85 text-[#b6cbc1]/65 sm:h-16 sm:w-16">
-                    <Lock size={20} />
-                  </span>
-                  <span className="relative mt-2.5 whitespace-nowrap rounded-full border border-white/10 bg-[#06120e]/80 px-3.5 py-1 text-sm font-semibold tracking-widest text-[#b6cbc1]/70">
-                    {cp.mysteryTitle}
-                  </span>
-                </div>
-              )}
-            </motion.div>
+                    <span
+                      className={`pointer-events-none absolute left-1/2 top-full mt-2.5 -translate-x-1/2 whitespace-nowrap rounded-full border px-3.5 py-1 text-xs font-bold backdrop-blur-md transition sm:px-4 sm:text-sm ${
+                        isActive
+                          ? 'border-amber-300/70 bg-[#071510]/90 text-amber-200'
+                          : 'border-emerald-300/35 bg-[#071510]/85 text-[#f7f4eb]'
+                      }`}
+                    >
+                      {cp.name}
+                    </span>
+                  </button>
+                ) : (
+                  // Immediate next locked mission — veiled mystery silhouette
+                  <div className="relative flex items-center justify-center opacity-75">
+                    <div className="pointer-events-none absolute -inset-10 rounded-full bg-[#06120e]/75 blur-xl" />
+                    <span className="relative grid h-14 w-14 place-items-center rounded-full border border-dashed border-emerald-200/30 bg-[#06120e]/90 text-[#b6cbc1]/65 sm:h-16 sm:w-16">
+                      <Lock size={20} />
+                    </span>
+                    <span className="pointer-events-none absolute left-1/2 top-full mt-2.5 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/10 bg-[#06120e]/85 px-3.5 py-1 text-xs font-semibold tracking-widest text-[#b6cbc1]/70 sm:text-sm">
+                      {cp.mysteryTitle}
+                    </span>
+                  </div>
+                )}
+              </motion.div>
+            </div>
           );
         })}
 
-        {/* Floating Active Mission Entry Card (Bottom Center — Never Overlaps Nodes) */}
-        <div className="pointer-events-none fixed inset-x-0 bottom-7 z-20 flex justify-center px-5">
+        {/* Floating Active Mission Entry Card (Below Map Canvas — Never Overlaps Nodes) */}
+        </div>
+        <div className="relative z-20 mx-auto mt-2 flex w-full justify-center px-1">
           <motion.div
             key={waitingMessage ? 'wait' : activeCheckpoint.id}
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            className="forest-card pointer-events-auto flex w-full max-w-2xl flex-col items-start justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-center sm:p-7"
+            className="forest-card flex w-full max-w-2xl flex-col items-start justify-between gap-4 rounded-3xl p-6 sm:flex-row sm:items-center sm:p-7"
           >
             {waitingMessage ? (
               <div className="flex items-start gap-4">

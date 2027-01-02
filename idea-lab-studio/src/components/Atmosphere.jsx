@@ -18,17 +18,17 @@ const EMERALD_FLIES = [
 
 export default function Atmosphere({ src = '/images/forest-world.jpg', dim = 0.52, fog = true, flies = true }) {
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#050d0a]">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg)]">
       {/* Painterly Forest Environment Art */}
       <img
         src={src}
         alt=""
-        className="bg-breathe h-full w-full object-cover object-center opacity-95"
+        className="atmosphere-img bg-breathe h-full w-full object-cover object-center opacity-95"
       />
 
-      {/* Cinematic Vignette & Contrast Veil */}
+      {/* Cinematic Vignette & Contrast Veil (Dark Night vs Sunlit Morning Mist) */}
       <div
-        className="absolute inset-0"
+        className="atmosphere-veil absolute inset-0"
         style={{
           background: `radial-gradient(ellipse 85% 75% at 50% 42%, rgba(5,13,10,${Math.max(0.18, dim - 0.28)}) 0%, rgba(4,10,8,${Math.min(0.92, dim + 0.28)}) 100%), linear-gradient(180deg, rgba(4,11,8,0.52) 0%, rgba(4,11,8,${dim - 0.12}) 45%, rgba(4,10,8,0.88) 100%)`,
         }}

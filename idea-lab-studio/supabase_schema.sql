@@ -103,16 +103,44 @@ alter table public.workshop_rooms add column if not exists swap_phase text not n
 alter table public.workshop_rooms add column if not exists swap_map jsonb not null default '{}'::jsonb;
 alter table public.workshop_rooms add column if not exists gm_state jsonb not null default '{}'::jsonb;
 
--- Bound JSONB payload sizes to prevent bloat / DoS
+-- Bound JSONB payload sizes and enforce object types to prevent bloat / DoS
 alter table public.workshop_rooms drop constraint if exists workshop_rooms_swap_map_size_check;
 alter table public.workshop_rooms add constraint workshop_rooms_swap_map_size_check check (pg_column_size(swap_map) <= 16384);
 alter table public.workshop_rooms drop constraint if exists workshop_rooms_gm_state_size_check;
 alter table public.workshop_rooms add constraint workshop_rooms_gm_state_size_check check (pg_column_size(gm_state) <= 4096);
+alter table public.workshop_rooms drop constraint if exists workshop_rooms_swap_map_object_check;
+alter table public.workshop_rooms add constraint workshop_rooms_swap_map_object_check check (jsonb_typeof(swap_map) = 'object');
+alter table public.workshop_rooms drop constraint if exists workshop_rooms_gm_state_object_check;
+alter table public.workshop_rooms add constraint workshop_rooms_gm_state_object_check check (jsonb_typeof(gm_state) = 'object');
 
 drop trigger if exists trg_workshop_rooms_updated_at on public.workshop_rooms;
 create trigger trg_workshop_rooms_updated_at
   before update on public.workshop_rooms
   for each row execute function public.set_updated_at();
+
+-- Prevent direct REST PATCH from tampering with swap_phase, swap_map, or created_by
+create or replace function public.protect_workshop_room_swap_fields()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if current_setting('app.allow_swap_write', true) = 'on' then
+    return new;
+  end if;
+  if new.swap_phase is distinct from old.swap_phase
+     or new.swap_map is distinct from old.swap_map
+     or new.created_by is distinct from old.created_by then
+    raise exception 'Swap state and ownership cannot be modified directly.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_workshop_rooms_protect_swap on public.workshop_rooms;
+create trigger trg_workshop_rooms_protect_swap
+  before update on public.workshop_rooms
+  for each row execute function public.protect_workshop_room_swap_fields();
 
 -- 4. STUDENT GROUPS & MEMBERS (Strictly scoped via hashed session_token)
 create table if not exists public.groups (
@@ -180,6 +208,12 @@ create table if not exists public.pin_attempts (
   attempted_at timestamptz not null default now()
 );
 
+create table if not exists public.rpc_rate_limits (
+  bucket_key text primary key,
+  hits integer not null default 1,
+  window_start timestamptz not null default now()
+);
+
 -- Drop old group_members.room_id FK to public.rooms if upgrading
 do $$
 begin
@@ -211,10 +245,17 @@ create index if not exists idx_pin_attempts_room_time on public.pin_attempts(roo
 
 -- 6. STRICT ROW LEVEL SECURITY
 alter table public.profiles enable row level security;
+alter table public.profiles force row level security;
 alter table public.workshop_rooms enable row level security;
+alter table public.workshop_rooms force row level security;
 alter table public.groups enable row level security;
+alter table public.groups force row level security;
 alter table public.group_members enable row level security;
+alter table public.group_members force row level security;
 alter table public.pin_attempts enable row level security;
+alter table public.pin_attempts force row level security;
+alter table public.rpc_rate_limits enable row level security;
+alter table public.rpc_rate_limits force row level security;
 
 -- profiles: users can ONLY read their own row; explicit deny on client INSERT/UPDATE/DELETE (prevents self-promotion)
 drop policy if exists "profiles_read_own" on public.profiles;
@@ -258,13 +299,15 @@ create policy "workshop_rooms_teacher_delete" on public.workshop_rooms
   for delete to authenticated
   using (public.is_teacher() and created_by = auth.uid());
 
--- groups / members / pin_attempts: zero direct table access (strictly via scoped RPCs)
+-- groups / members / pin_attempts / rpc_rate_limits: zero direct table access (strictly via scoped RPCs)
 drop policy if exists "groups_no_direct" on public.groups;
 drop policy if exists "members_no_direct" on public.group_members;
 drop policy if exists "pin_attempts_no_direct" on public.pin_attempts;
+drop policy if exists "rpc_rate_limits_no_direct" on public.rpc_rate_limits;
 create policy "groups_no_direct" on public.groups for all using (false) with check (false);
 create policy "members_no_direct" on public.group_members for all using (false) with check (false);
 create policy "pin_attempts_no_direct" on public.pin_attempts for all using (false) with check (false);
+create policy "rpc_rate_limits_no_direct" on public.rpc_rate_limits for all using (false) with check (false);
 
 -- Internal token hash helper (pinned search_path)
 create or replace function public._hash_tok(p_token text)
@@ -276,6 +319,102 @@ as $$
   select encode(digest(coalesce(p_token, ''), 'sha256'), 'hex');
 $$;
 revoke all on function public._hash_tok(text) from public, anon, authenticated;
+
+-- Internal safe JSONB integer parser (never throws 22P02/22003 on malformed client input)
+create or replace function public._safe_json_int(p_val jsonb, p_default integer default 0)
+returns integer
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  v_txt text;
+begin
+  if p_val is null then return p_default; end if;
+  v_txt := trim(coalesce(p_val #>> '{}', ''));
+  if v_txt ~ '^-?\d{1,9}$' then
+    return v_txt::integer;
+  end if;
+  return p_default;
+end;
+$$;
+revoke all on function public._safe_json_int(jsonb, integer) from public, anon, authenticated;
+
+-- Internal caller IP fingerprint (hashed so no raw IP PII is persisted)
+create or replace function public._caller_fingerprint()
+returns text
+language plpgsql
+stable
+set search_path = public, extensions
+as $$
+declare
+  v_headers jsonb := '{}'::jsonb;
+  v_ip text := '';
+begin
+  begin
+    v_headers := coalesce(nullif(current_setting('request.headers', true), '')::jsonb, '{}'::jsonb);
+  exception when others then
+    v_headers := '{}'::jsonb;
+  end;
+  v_ip := trim(coalesce(
+    v_headers->>'x-vercel-forwarded-for',
+    v_headers->>'x-real-ip',
+    split_part(coalesce(v_headers->>'x-forwarded-for', ''), ',', 1),
+    inet_client_addr()::text,
+    'unknown'
+  ));
+  return public._hash_tok(v_ip);
+end;
+$$;
+revoke all on function public._caller_fingerprint() from public, anon, authenticated;
+
+-- Internal DB-backed sliding window rate limiter (returns 0 if allowed, or retry_after seconds)
+create or replace function public._check_rpc_rate_limit(
+  p_scope text,
+  p_key text,
+  p_max integer,
+  p_window_sec integer
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_bucket text := left(coalesce(p_scope, 'rpc') || ':' || coalesce(p_key, 'anon'), 160);
+  v_row public.rpc_rate_limits;
+  v_retry integer;
+begin
+  delete from public.rpc_rate_limits
+  where window_start < now() - interval '1 hour';
+
+  insert into public.rpc_rate_limits (bucket_key, hits, window_start)
+  values (v_bucket, 1, now())
+  on conflict (bucket_key) do update
+    set hits = case
+          when public.rpc_rate_limits.window_start + make_interval(secs => greatest(1, p_window_sec)) <= now()
+            then 1
+          else public.rpc_rate_limits.hits + 1
+        end,
+        window_start = case
+          when public.rpc_rate_limits.window_start + make_interval(secs => greatest(1, p_window_sec)) <= now()
+            then now()
+          else public.rpc_rate_limits.window_start
+        end
+  returning * into v_row;
+
+  if v_row.hits > greatest(1, p_max) then
+    v_retry := greatest(
+      1,
+      ceil(extract(epoch from (v_row.window_start + make_interval(secs => greatest(1, p_window_sec)) - now())))::integer
+    );
+    return v_retry;
+  end if;
+
+  return 0;
+end;
+$$;
+revoke all on function public._check_rpc_rate_limit(text, text, integer, integer) from public, anon, authenticated;
 
 -- Remove old anonymous room-creation RPCs so nobody can bypass Supabase Auth RBAC
 drop function if exists public.create_room(text, text, text, text);
@@ -295,7 +434,13 @@ declare
   v_room public.workshop_rooms;
   v_groups jsonb;
   v_code text := upper(trim(coalesce(p_code, '')));
+  v_retry integer;
 begin
+  v_retry := public._check_rpc_rate_limit('room_lookup', public._caller_fingerprint(), 30, 60);
+  if v_retry > 0 then
+    return jsonb_build_object('error', format('Too many requests. Please wait %s seconds.', v_retry), 'retry_after', v_retry);
+  end if;
+
   if v_code !~ '^[A-Z2-9]{4,8}$' then
     return jsonb_build_object('error', 'Invalid room code.');
   end if;
@@ -403,6 +548,8 @@ begin
   if v_room.id is null then
     return jsonb_build_object('error', 'Room not found or not owned by your account.');
   end if;
+
+  perform set_config('app.allow_swap_write', 'on', true);
 
   if p_action = 'swap' then
     if v_room.swap_phase <> 'brief' then
@@ -513,7 +660,13 @@ declare
   v_gname text := trim(coalesce(p_group_name, ''));
   v_sname text := trim(coalesce(p_student_name, ''));
   v_roll text := trim(coalesce(p_roll_no, ''));
+  v_retry integer;
 begin
+  v_retry := public._check_rpc_rate_limit('create_group', public._caller_fingerprint(), 10, 300);
+  if v_retry > 0 then
+    return jsonb_build_object('error', format('Too many team creations. Please wait %s seconds.', v_retry), 'retry_after', v_retry);
+  end if;
+
   if v_pin !~ '^[A-Z2-9]{4}$' then
     return jsonb_build_object('error', 'Invalid group PIN format.');
   end if;
@@ -535,16 +688,20 @@ begin
   if v_room.id is null then
     return jsonb_build_object('error', 'Room code not found or expired.');
   end if;
-  if v_room.is_locked then
+  if v_room.is_locked or v_room.swap_phase <> 'brief' then
     return jsonb_build_object('error', 'This room is locked by the teacher.');
   end if;
   if (select count(*) from public.groups where room_id = v_room.id) >= 30 then
     return jsonb_build_object('error', 'Maximum number of teams (30) reached for this room.');
   end if;
 
-  insert into public.groups (room_id, name, join_pin, current_step, workspace_state)
-  values (v_room.id, v_gname, v_pin, 0, '{}'::jsonb)
-  returning * into v_group;
+  begin
+    insert into public.groups (room_id, name, join_pin, current_step, workspace_state)
+    values (v_room.id, v_gname, v_pin, 0, '{}'::jsonb)
+    returning * into v_group;
+  exception when unique_violation then
+    return jsonb_build_object('error', 'Squad PIN collision. Please try creating the squad again.');
+  end;
 
   insert into public.group_members (group_id, room_id, student_name, roll_no, session_token_hash, is_leader)
   values (v_group.id, v_room.id, v_sname, v_roll, public._hash_tok(p_session_token), true);
@@ -573,6 +730,7 @@ declare
   v_pin text := upper(trim(coalesce(p_join_pin, '')));
   v_sname text := trim(coalesce(p_student_name, ''));
   v_roll text := trim(coalesce(p_roll_no, ''));
+  v_retry integer;
 begin
   if v_pin !~ '^[A-Z2-9]{4}$' then
     return jsonb_build_object('error', 'Enter a valid 4-character Group PIN.');
@@ -592,15 +750,20 @@ begin
   if v_room.id is null then
     return jsonb_build_object('error', 'Room code not found or expired.');
   end if;
-  if v_room.is_locked then
+  if v_room.is_locked or v_room.swap_phase <> 'brief' then
     return jsonb_build_object('error', 'This room is locked by the teacher.');
+  end if;
+
+  v_retry := public._check_rpc_rate_limit('join_group_ip', public._caller_fingerprint() || ':' || v_room.id::text, 15, 300);
+  if v_retry > 0 then
+    return jsonb_build_object('error', format('Too many join attempts. Please wait %s seconds.', v_retry), 'retry_after', v_retry);
   end if;
 
   delete from public.pin_attempts where attempted_at < now() - interval '15 minutes';
   select count(*) into v_recent_fails from public.pin_attempts
   where room_id = v_room.id and attempted_at > now() - interval '5 minutes';
-  if v_recent_fails >= 15 then
-    return jsonb_build_object('error', 'Too many invalid PIN attempts. Please wait a few minutes.');
+  if v_recent_fails >= 60 then
+    return jsonb_build_object('error', 'Too many invalid PIN attempts across this room. Please wait a few minutes.', 'retry_after', 300);
   end if;
 
   select * into v_group from public.groups where room_id = v_room.id and join_pin = v_pin;
@@ -650,7 +813,9 @@ begin
   select * into v_room from public.workshop_rooms where id = v_member.room_id;
 
   -- Strictly scoped peer brief: ONLY the single team paired to this organiser group
-  if v_room.swap_phase in ('swapped', 'returned', 'completed') and v_room.swap_map ? v_group.id::text then
+  if v_room.swap_phase in ('swapped', 'returned', 'completed')
+     and v_room.swap_map ? v_group.id::text
+     and (v_room.swap_map ->> v_group.id::text) ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
     v_assigned_id := (v_room.swap_map ->> v_group.id::text)::uuid;
     select * into v_assigned_group from public.groups where id = v_assigned_id and room_id = v_room.id;
     if v_assigned_group.id is not null then
@@ -665,7 +830,8 @@ begin
   -- Strictly scoped returned solution: ONLY the single solver who solved this client's brief
   if v_room.swap_phase in ('returned', 'completed') then
     for v_kv in select key, value from jsonb_each_text(coalesce(v_room.swap_map, '{}'::jsonb)) loop
-      if v_kv.value = v_group.id::text then
+      if v_kv.value = v_group.id::text
+         and v_kv.key ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
         v_solver_id := v_kv.key::uuid;
         exit;
       end if;
@@ -741,11 +907,17 @@ declare
   v_room public.workshop_rooms;
   v_state jsonb := coalesce(p_workspace_state, '{}'::jsonb);
   v_updated timestamptz;
+  v_retry integer;
 begin
   select * into v_member from public.group_members
   where session_token_hash = public._hash_tok(p_session_token) and expires_at > now();
   if v_member.id is null then
     return jsonb_build_object('error', 'Unauthorized session.');
+  end if;
+
+  v_retry := public._check_rpc_rate_limit('ws_save', v_member.session_token_hash, 90, 60);
+  if v_retry > 0 then
+    return jsonb_build_object('error', format('Rate limit exceeded. Please wait %s seconds.', v_retry), 'retry_after', v_retry);
   end if;
 
   select * into v_group from public.groups where id = v_member.group_id and room_id = v_member.room_id;
@@ -775,12 +947,21 @@ begin
     return jsonb_build_object('error', 'Saving too quickly. Please wait a moment.');
   end if;
 
-  -- Prevent client-side tampering with economy counters beyond sensible caps
+  -- Strip prototype-pollution keys and block Game Master impersonation from student payloads
+  v_state := v_state - '__proto__' - 'constructor' - 'prototype';
+  if coalesce(v_state->>'_clientId', '') = 'game_master' then
+    v_state := jsonb_set(v_state, '{_clientId}', '"student"'::jsonb, true);
+  end if;
+  if coalesce(v_state->>'_updatedBy', '') = 'Game Master' then
+    v_state := v_state - '_updatedBy';
+  end if;
+
+  -- Prevent client-side tampering with economy counters beyond sensible caps (safe integer parsing)
   if v_state ? 'sparks' then
-    v_state := jsonb_set(v_state, '{sparks}', to_jsonb(greatest(0, least(2000, coalesce((v_state->>'sparks')::integer, 0)))), true);
+    v_state := jsonb_set(v_state, '{sparks}', to_jsonb(greatest(0, least(2000, public._safe_json_int(v_state->'sparks', 0)))), true);
   end if;
   if v_state ? 'vaultKeys' then
-    v_state := jsonb_set(v_state, '{vaultKeys}', to_jsonb(greatest(0, least(50, coalesce((v_state->>'vaultKeys')::integer, 0)))), true);
+    v_state := jsonb_set(v_state, '{vaultKeys}', to_jsonb(greatest(0, least(50, public._safe_json_int(v_state->'vaultKeys', 0)))), true);
   end if;
 
   update public.groups
@@ -833,8 +1014,8 @@ begin
   end if;
 
   v_ws := coalesce(v_group.workspace_state, '{}'::jsonb);
-  v_sparks := greatest(0, coalesce((v_ws->>'sparks')::integer, 10) + v_ds);
-  v_keys := greatest(0, coalesce((v_ws->>'vaultKeys')::integer, 2) + v_dk);
+  v_sparks := greatest(0, public._safe_json_int(v_ws->'sparks', 10) + v_ds);
+  v_keys := greatest(0, public._safe_json_int(v_ws->'vaultKeys', 2) + v_dk);
 
   v_ws := jsonb_set(v_ws, '{sparks}', to_jsonb(v_sparks), true);
   v_ws := jsonb_set(v_ws, '{vaultKeys}', to_jsonb(v_keys), true);

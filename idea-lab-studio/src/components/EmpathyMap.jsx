@@ -105,10 +105,10 @@ export default function EmpathyMap({
             renderCell(
               q,
               [
-                'border-b border-emerald-200/15 sm:border-r',
-                'border-b border-emerald-200/15',
-                'border-b border-emerald-200/15 sm:border-b-0 sm:border-r',
-                '',
+                `border-b border-emerald-200/15 sm:border-r ${compact ? 'sm:pr-14 sm:pb-10' : 'sm:pr-16 sm:pb-14'}`,
+                `border-b border-emerald-200/15 ${compact ? 'sm:pl-14 sm:pb-10' : 'sm:pl-16 sm:pb-14'}`,
+                `border-b border-emerald-200/15 sm:border-b-0 sm:border-r ${compact ? 'sm:pr-14 sm:pt-10' : 'sm:pr-16 sm:pt-14'}`,
+                `${compact ? 'sm:pl-14 sm:pt-10' : 'sm:pl-16 sm:pt-14'}`,
               ][idx]
             )
           )}
@@ -117,7 +117,7 @@ export default function EmpathyMap({
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-amber-300/80 bg-[#050d0a] text-center font-mono font-bold uppercase tracking-[0.14em] text-amber-300 shadow-[0_0_32px_rgba(245,185,66,0.3)] sm:flex ${
-            compact ? 'h-20 w-20 text-[10px]' : 'h-28 w-28 text-xs'
+            compact ? 'h-20 w-20 text-[10px]' : 'h-24 w-24 text-xs'
           }`}
         >
           {centerLabel}

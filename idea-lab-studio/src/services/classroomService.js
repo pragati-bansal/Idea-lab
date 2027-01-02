@@ -1,6 +1,7 @@
 // Classroom session service with Supabase RPC backend + localStorage single-browser fallback.
 // Zero extra npm packages required: uses standard fetch against Supabase PostgREST RPC endpoints.
 import { computeDerangement, findSolverForClient } from '../utils/swapLogic';
+import { isValidUuid } from '../utils/security';
 
 const SUPA_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPA_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -118,7 +119,7 @@ export async function createWorkshopRoom(accessToken, { title, teacherName, user
   const nowIso = new Date().toISOString();
 
   if (HAS_SUPABASE) {
-    if (!accessToken || !userId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(userId)) return { error: 'Teacher sign-in required.' };
     const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms`, {
       method: 'POST',
       headers: supaHeaders(accessToken, { Prefer: 'return=representation' }),
@@ -181,7 +182,7 @@ export async function updateWorkshopRoom(accessToken, roomId, patch) {
   if (typeof patch.title === 'string' && patch.title.trim().length >= 3) allowed.title = patch.title.trim().slice(0, 120);
 
   if (HAS_SUPABASE) {
-    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(roomId)) return { error: 'Teacher sign-in required.' };
     const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms?id=eq.${encodeURIComponent(roomId)}`, {
       method: 'PATCH',
       headers: supaHeaders(accessToken, { Prefer: 'return=representation' }),
@@ -208,7 +209,7 @@ export async function updateWorkshopRoom(accessToken, roomId, patch) {
 
 export async function deleteWorkshopRoom(accessToken, roomId) {
   if (HAS_SUPABASE) {
-    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(roomId)) return { error: 'Teacher sign-in required.' };
     const res = await fetch(`${SUPA_URL}/rest/v1/workshop_rooms?id=eq.${encodeURIComponent(roomId)}`, {
       method: 'DELETE',
       headers: supaHeaders(accessToken),
@@ -229,7 +230,7 @@ export async function deleteWorkshopRoom(accessToken, roomId) {
 
 export async function triggerRoomSwap(accessToken, roomId, action) {
   if (HAS_SUPABASE) {
-    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(roomId)) return { error: 'Teacher sign-in required.' };
     return rpc('teacher_trigger_swap', { p_room_id: roomId, p_action: action }, accessToken);
   }
   const db = readLocalDb();
@@ -274,7 +275,7 @@ export async function triggerRoomSwap(accessToken, roomId, action) {
 
 export async function awardGroupReward(accessToken, roomId, groupId, addSparks = 0, addKeys = 0) {
   if (HAS_SUPABASE) {
-    if (!accessToken || !roomId || !groupId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(roomId) || !isValidUuid(groupId)) return { error: 'Teacher sign-in required.' };
     return rpc(
       'teacher_award_group',
       { p_room_id: roomId, p_group_id: groupId, p_add_sparks: addSparks, p_add_keys: addKeys },
@@ -302,7 +303,7 @@ export async function awardGroupReward(accessToken, roomId, groupId, addSparks =
 
 export async function getTeacherRoomGroups(accessToken, roomId) {
   if (HAS_SUPABASE) {
-    if (!accessToken || !roomId) return { error: 'Teacher sign-in required.' };
+    if (!accessToken || !isValidUuid(roomId)) return { error: 'Teacher sign-in required.' };
     return rpc('teacher_get_room_groups', { p_room_id: roomId }, accessToken);
   }
   const db = readLocalDb();

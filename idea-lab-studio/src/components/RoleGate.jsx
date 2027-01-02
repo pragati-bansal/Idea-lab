@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { GraduationCap, Users, Compass, ArrowRight, Flame } from 'lucide-react';
 import Atmosphere from './Atmosphere';
+import ThemeToggle from './ThemeToggle';
 
 export default function RoleGate({ onPickTeacher, onPickStudent, onSoloPreview }) {
   return (
@@ -16,20 +17,23 @@ export default function RoleGate({ onPickTeacher, onPickStudent, onSoloPreview }
 
       <div className="relative z-10 mx-auto flex min-h-screen max-w-5xl flex-col justify-between px-6 py-8 sm:px-10 sm:py-10">
         {/* Minimal Title Emblem */}
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="grid h-11 w-11 place-items-center rounded-2xl border border-amber-400/50 bg-[#071510]/80 text-amber-300 backdrop-blur-md">
               <Flame size={22} />
             </span>
             <span className="font-display text-2xl tracking-tight">Gridwork</span>
           </div>
-          <button
-            onClick={onPickTeacher}
-            className="forest-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold text-[#b6cbc1] transition hover:border-amber-300/60 hover:text-amber-200"
-          >
-            <GraduationCap size={16} />
-            Game Master
-          </button>
+          <div className="flex items-center gap-2.5">
+            <ThemeToggle />
+            <button
+              onClick={onPickTeacher}
+              className="forest-pill inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold text-[#b6cbc1] transition hover:border-amber-300/60 hover:text-amber-200"
+            >
+              <GraduationCap size={16} />
+              Game Master
+            </button>
+          </div>
         </header>
 
         {/* Centered Atmospheric Hero */}
@@ -39,9 +43,7 @@ export default function RoleGate({ onPickTeacher, onPickStudent, onSoloPreview }
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6 }}
           >
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-[#071510]/70 px-4 py-1.5 text-sm font-bold uppercase tracking-[0.2em] text-amber-300 backdrop-blur-md">
-              A Design Thinking Forest Adventure
-            </div>
+
 
             <h1 className="font-display text-5xl leading-[1.06] text-[#f7f4eb] drop-shadow-[0_12px_40px_rgba(0,0,0,0.6)] sm:text-6xl lg:text-7xl">
               Step beyond the mist.
@@ -77,13 +79,6 @@ export default function RoleGate({ onPickTeacher, onPickStudent, onSoloPreview }
                 Play Solo
               </button>
             </div>
-
-            <button
-              onClick={onPickTeacher}
-              className="mt-2 text-sm font-medium text-[#b6cbc1] underline-offset-4 transition hover:text-amber-200 hover:underline"
-            >
-              Hosting a live workshop? Open Game Master Console →
-            </button>
           </motion.div>
         </main>
 

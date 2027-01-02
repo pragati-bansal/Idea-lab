@@ -154,7 +154,7 @@ export function normalizeWorkspace(raw) {
       figmaNotes: typeof organiser.figmaNotes === 'string' ? organiser.figmaNotes : '',
       model3d: {
         ...INITIAL_WORKSPACE.organiser.model3d,
-        ...model3d,
+        ...safePlainMap(model3d),
         parts: Array.isArray(model3d.parts) ? model3d.parts : [],
         customParts: Array.isArray(model3d.customParts) ? model3d.customParts : [],
         elecObjects: Array.isArray(model3d.elecObjects) ? model3d.elecObjects : [],

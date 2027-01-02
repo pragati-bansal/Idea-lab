@@ -7,6 +7,7 @@ import Atmosphere from './components/Atmosphere';
 import ForestMap from './components/ForestMap';
 import ExplorerPack from './components/ExplorerPack';
 import StoryOverlay from './components/StoryOverlay';
+import ThemeToggle from './components/ThemeToggle';
 import {
   Phase0Camp,
   Phase1Brief,
@@ -658,6 +659,7 @@ export default function App() {
                     Archived
                   </span>
                 )}
+                <ThemeToggle compact />
                 <button
                   onClick={() => {
                     setPackOpen(true);
