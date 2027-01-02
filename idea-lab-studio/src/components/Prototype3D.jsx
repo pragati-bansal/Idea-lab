@@ -527,6 +527,17 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
   const finish = s.finish || 'carbon';
   const sceneTheme = s.sceneTheme || 'grid';
   const themeObj = SCENE_THEMES.find((t) => t.id === sceneTheme) || SCENE_THEMES[0];
+  const [isLightTheme, setIsLightTheme] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light'
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sync = () => setIsLightTheme(document.documentElement.dataset.theme === 'light');
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
   const offsets = s.partOffsets || {};
   const partScales = s.partScales && typeof s.partScales === 'object' ? s.partScales : {};
   const showWires = s.showWires !== false;
@@ -564,9 +575,14 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
       const width = Math.max(el.clientWidth || 0, 320);
       const height = Math.max(el.clientHeight || 0, 440);
 
+      const sceneBg = isLightTheme ? (sceneTheme === 'grid' ? '#eaeff0' : '#dce6e0') : themeObj.bg;
+      const sceneFloor = isLightTheme && sceneTheme === 'grid' ? '#dde4e2' : themeObj.floor;
+      const sceneGridA = isLightTheme && sceneTheme === 'grid' ? '#adb9b6' : themeObj.gridA;
+      const sceneGridB = isLightTheme && sceneTheme === 'grid' ? '#c8d2cf' : themeObj.gridB;
+
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(themeObj.bg);
-      scene.fog = new THREE.Fog(themeObj.bg, 16, 36);
+      scene.background = new THREE.Color(sceneBg);
+      scene.fog = new THREE.Fog(sceneBg, 16, 36);
 
       const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 80);
       camera.position.set(5.8, 4.2, 7.0);
@@ -594,7 +610,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
       controls.target.set(0, chassis === 'pole' ? 1.5 : 0.75, 0);
 
       // Brighter 3-point editorial studio lighting so the hero model pops crisply
-      scene.add(new THREE.HemisphereLight('#f4f3ee', '#262833', 1.25));
+      scene.add(new THREE.HemisphereLight('#ffffff', isLightTheme ? '#cbd5e1' : '#262833', isLightTheme ? 1.65 : 1.25));
       const key = new THREE.DirectionalLight('#fff8eb', 2.2);
       key.position.set(7, 13, 8);
       key.castShadow = true;
@@ -618,13 +634,13 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
       // Ground plane matching selected world theme
       const floor = new THREE.Mesh(
         new THREE.CircleGeometry(22, 64),
-        new THREE.MeshStandardMaterial({ color: themeObj.floor, roughness: 0.88, metalness: 0.08 })
+        new THREE.MeshStandardMaterial({ color: sceneFloor, roughness: 0.88, metalness: 0.08 })
       );
       floor.rotation.x = -Math.PI / 2;
       floor.receiveShadow = true;
       scene.add(floor);
 
-      const grid = new THREE.GridHelper(18, 36, themeObj.gridA, themeObj.gridB);
+      const grid = new THREE.GridHelper(18, 36, sceneGridA, sceneGridB);
       grid.position.y = 0.006;
       scene.add(grid);
 
@@ -1020,6 +1036,7 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
     showProps,
     JSON.stringify(sceneObjects),
     sceneKey,
+    isLightTheme,
   ]);
 
   // --- Helpers for placing & transforming ANY object ---
@@ -1260,7 +1277,9 @@ export default function Prototype3D({ s, set, catalog, variant = 'electrical' })
         onDragOver={handleCanvasDragOver}
         onDragLeave={() => setIsDraggingOver(false)}
         onDrop={handleCanvasDrop}
-        className={`relative overflow-hidden rounded-3xl border bg-[#101014] shadow-[0_24px_80px_rgba(0,0,0,0.55)] transition ${
+        className={`relative overflow-hidden rounded-3xl border shadow-[0_24px_80px_rgba(0,0,0,0.55)] transition ${
+          isLightTheme ? 'bg-[#eaeff0]' : 'bg-[#101014]'
+        } ${
           isDraggingOver ? 'border-acc ring-2 ring-acc/40' : 'border-white/[0.1]'
         }`}
       >

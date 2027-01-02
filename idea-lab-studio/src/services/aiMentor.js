@@ -2,6 +2,8 @@
 // In local Vite dev without `vercel dev`, returns a clear setup message instead of bundling secrets client-side.
 
 import { empathyReqs, generateHmw } from '../data';
+import { loadSession } from './classroomService';
+import { loadStoredAuth } from './supabaseAuth';
 
 export const HAS_GEMINI_KEY = true;
 
@@ -22,9 +24,15 @@ export function detectCliches(idea = '', chips = []) {
 
 async function callAiProxy(payload) {
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    const sess = loadSession();
+    if (sess?.sessionToken) headers['X-Session-Token'] = sess.sessionToken;
+    const auth = loadStoredAuth();
+    if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
+
     const r = await fetch('/api/ai', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     const contentType = r.headers.get('content-type') || '';

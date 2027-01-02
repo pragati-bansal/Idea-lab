@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+:root,
+[data-theme='dark'] {
   color-scheme: dark;
   --bg: #050d0a;
   --surface: rgba(9, 24, 18, 0.84);
@@ -14,8 +15,20 @@
   --emerald: #34d399;
 }
 
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #eef2ee;
+  --surface: rgba(252, 252, 248, 0.9);
+  --surface-strong: rgba(244, 247, 243, 0.96);
+  --border: rgba(17, 56, 41, 0.16);
+  --ink: #11241c;
+  --muted: #3d574c;
+  --gold: #b45309;
+  --emerald: #0f6b4a;
+}
+
 body {
-  background-color: #050d0a;
+  background-color: var(--bg);
   color: var(--ink);
   font-family: 'Hanken Grotesk', system-ui, -apple-system, sans-serif;
   font-size: 16px;
@@ -65,6 +78,198 @@ body {
   background: rgba(5, 16, 12, 0.96);
   box-shadow: 0 0 0 3px rgba(245, 185, 66, 0.2);
   outline: none;
+}
+
+[data-theme='light'] .forest-card {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(17, 56, 41, 0.16);
+  box-shadow: 0 18px 42px -20px rgba(14, 34, 25, 0.18);
+}
+
+[data-theme='light'] .forest-pill {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(17, 56, 41, 0.18);
+  color: #10241c;
+  box-shadow: 0 8px 22px rgba(14, 34, 25, 0.1);
+}
+
+[data-theme='light'] .forest-input {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1.5px solid rgba(17, 56, 41, 0.22);
+  color: #10241c;
+}
+
+[data-theme='light'] .forest-input:focus {
+  border-color: #b45309;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.16);
+}
+
+/* Broad high-contrast Light Theme mappings across all forest game components */
+[data-theme='light'] [class*='text-[#f'],
+[data-theme='light'] [class*='text-[#F'] {
+  color: #10241c !important;
+}
+
+[data-theme='light'] [class*='text-[#d7'],
+[data-theme='light'] [class*='text-[#b6'],
+[data-theme='light'] [class*='text-[#8e'],
+[data-theme='light'] [class*='text-[#9D'] {
+  color: #355044 !important;
+}
+
+[data-theme='light'] [class*='text-amber-1']:not([class*='hover:text-amber-1']),
+[data-theme='light'] .text-amber-200,
+[data-theme='light'] .text-amber-300,
+[data-theme='light'] .text-amber-400,
+[data-theme='light'] .text-amber-200\/80,
+[data-theme='light'] .text-amber-200\/90,
+[data-theme='light'] .text-amber-300\/80,
+[data-theme='light'] .text-amber-300\/85,
+[data-theme='light'] .hover\:text-amber-200:hover,
+[data-theme='light'] .hover\:text-amber-300:hover {
+  color: #9a5206 !important;
+}
+
+[data-theme='light'] .text-emerald-200,
+[data-theme='light'] .text-emerald-300,
+[data-theme='light'] .text-emerald-400,
+[data-theme='light'] .text-emerald-200\/80,
+[data-theme='light'] .hover\:text-emerald-200:hover {
+  color: #0c6948 !important;
+}
+
+[data-theme='light'] .text-rose-200,
+[data-theme='light'] .text-rose-300,
+[data-theme='light'] .text-red-200,
+[data-theme='light'] .text-red-300,
+[data-theme='light'] .hover\:text-rose-200:hover,
+[data-theme='light'] .hover\:text-red-200:hover,
+[data-theme='light'] .hover\:text-red-300:hover {
+  color: #b91c1c !important;
+}
+
+[data-theme='light'] [class*='bg-[#0'] {
+  background-color: rgba(246, 249, 246, 0.94) !important;
+}
+
+[data-theme='light'] [class*='bg-white/'] {
+  background-color: rgba(17, 56, 41, 0.06) !important;
+}
+
+[data-theme='light'] [class*='from-[#0'] {
+  background-image: none !important;
+  background-color: rgba(250, 248, 240, 0.94) !important;
+}
+
+[data-theme='light'] [class*='border-white/'],
+[data-theme='light'] [class*='border-emerald-2'],
+[data-theme='light'] [class*='border-emerald-3'] {
+  border-color: rgba(17, 56, 41, 0.16) !important;
+}
+
+[data-theme='light'] [class*='placeholder:text-']::placeholder {
+  color: rgba(53, 80, 68, 0.55) !important;
+}
+
+/* Keep solid action buttons crisp */
+[data-theme='light'] .bg-amber-400,
+[data-theme='light'] .bg-amber-400:hover,
+[data-theme='light'] .bg-acc,
+[data-theme='light'] .bg-acc:hover {
+  background-color: #f5b942 !important;
+  color: #050d0a !important;
+}
+
+[data-theme='light'] .bg-emerald-400,
+[data-theme='light'] .bg-emerald-400:hover {
+  background-color: #34d399 !important;
+  color: #050d0a !important;
+}
+
+/* Prototype3D light-theme surfaces & readable typography */
+[data-theme='light'] [class*='bg-[#141418'],
+[data-theme='light'] [class*='bg-[#101014'],
+[data-theme='light'] .bg-surf,
+[data-theme='light'] .bg-surf\/65,
+[data-theme='light'] .bg-surf\/80,
+[data-theme='light'] .bg-surf\/85,
+[data-theme='light'] .bg-ink\/75,
+[data-theme='light'] .bg-ink\/80,
+[data-theme='light'] .bg-ink\/85,
+[data-theme='light'] .bg-ink\/90 {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+  color: #10241c !important;
+}
+
+[data-theme='light'] .text-tx,
+[data-theme='light'] .text-tx\/80,
+[data-theme='light'] .text-tx\/85,
+[data-theme='light'] .text-tx\/90,
+[data-theme='light'] .hover\:text-tx:hover {
+  color: #10241c !important;
+}
+
+[data-theme='light'] .text-mut {
+  color: #355044 !important;
+}
+
+[data-theme='light'] .text-acc,
+[data-theme='light'] .hover\:text-acc:hover {
+  color: #9a5206 !important;
+}
+
+[data-theme='light'] .text-ink {
+  color: #050d0a !important;
+}
+
+[data-theme='light'] .bg-acc\/10,
+[data-theme='light'] .bg-acc\/15,
+[data-theme='light'] .bg-acc\/20,
+[data-theme='light'] .bg-acc\/\[0\.06\] {
+  background-color: rgba(245, 185, 66, 0.18) !important;
+}
+
+[data-theme='light'] .border-acc,
+[data-theme='light'] .border-acc\/25,
+[data-theme='light'] .border-acc\/30,
+[data-theme='light'] .border-acc\/35,
+[data-theme='light'] .border-acc\/40,
+[data-theme='light'] .border-acc\/50,
+[data-theme='light'] .hover\:border-acc\/50:hover {
+  border-color: rgba(180, 83, 9, 0.4) !important;
+}
+
+[data-theme='light'] .atmosphere-img {
+  filter: brightness(1.42) contrast(0.95) saturate(1.12);
+  opacity: 0.92;
+}
+
+[data-theme='light'] .atmosphere-veil {
+  background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(247, 250, 246, 0.24) 0%, rgba(235, 242, 236, 0.56) 100%),
+              linear-gradient(180deg, rgba(247, 250, 246, 0.34) 0%, rgba(242, 246, 242, 0.28) 45%, rgba(235, 242, 236, 0.58) 100%) !important;
+}
+
+[data-theme='light'] .fog-layer-a {
+  background: radial-gradient(ellipse 65% 45% at 25% 82%, rgba(255, 255, 255, 0.4), transparent 68%),
+              radial-gradient(ellipse 55% 38% at 78% 72%, rgba(226, 236, 229, 0.4), transparent 72%) !important;
+  opacity: 0.16 !important;
+}
+
+[data-theme='light'] .fog-layer-b {
+  background: radial-gradient(ellipse 60% 42% at 62% 86%, rgba(254, 243, 199, 0.25), transparent 70%),
+              radial-gradient(ellipse 70% 45% at 20% 70%, rgba(236, 244, 238, 0.4), transparent 74%) !important;
+  opacity: 0.16 !important;
+}
+
+[data-theme='light'] .firefly,
+[data-theme='light'] .firefly-emerald {
+  opacity: 0.45;
+}
+
+[data-theme='light'] h1,
+[data-theme='light'] h2 {
+  filter: none !important;
 }
 
 /* Atmospheric game lighting & fog drift */

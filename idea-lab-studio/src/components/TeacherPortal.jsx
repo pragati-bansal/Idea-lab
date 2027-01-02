@@ -19,7 +19,7 @@ import {
   HAS_SUPA_AUTH,
   ensureFreshAuth,
   signInWithPassword,
-  signUpWithEmail,
+  requestPasswordReset,
   fetchMyProfile,
   signOutSupabase,
 } from '../services/supabaseAuth';
@@ -82,7 +82,6 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
   const [authMode, setAuthMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [authInfo, setAuthInfo] = useState('');
 
@@ -172,31 +171,21 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
     setAuthBusy(true);
     setError('');
     setAuthInfo('');
-    if (authMode === 'signup') {
-      const nameCheck = validatePersonName(fullName, 'Full name');
-      if (nameCheck.error) { setAuthBusy(false); setError(nameCheck.error); return; }
-      if (password.length < 8) { setAuthBusy(false); setError('Password must be at least 8 characters.'); return; }
-      const res = await signUpWithEmail(email, password, nameCheck.value);
+    if (authMode === 'reset') {
+      const res = await requestPasswordReset(email);
       setAuthBusy(false);
       if (res.error) { setError(res.error); return; }
-      if (res.needsConfirm) {
-        setAuthInfo('Account created. Confirm your email, then set role = "teacher" in Supabase.');
-        setAuthMode('signin');
-        return;
-      }
-      const prof = await fetchMyProfile(res.session.access_token, res.session.user.id);
-      setSupaSession(res.session);
-      setProfile(prof.profile || { id: res.session.user.id, email: res.session.user.email, role: 'student' });
-      setTeacherName(nameCheck.value);
-    } else {
-      const res = await signInWithPassword(email, password);
-      setAuthBusy(false);
-      if (res.error) { setError(res.error); return; }
-      const prof = await fetchMyProfile(res.session.access_token, res.session.user.id);
-      setSupaSession(res.session);
-      setProfile(prof.profile || { id: res.session.user.id, email: res.session.user.email, role: 'student' });
-      if (prof.profile?.full_name) setTeacherName((prev) => prev || prof.profile.full_name);
+      setAuthInfo(res.message);
+      setAuthMode('signin');
+      return;
     }
+    const res = await signInWithPassword(email, password);
+    setAuthBusy(false);
+    if (res.error) { setError(res.error); return; }
+    const prof = await fetchMyProfile(res.session.access_token, res.session.user.id);
+    setSupaSession(res.session);
+    setProfile(prof.profile || { id: res.session.user.id, email: res.session.user.email, role: 'student' });
+    if (prof.profile?.full_name) setTeacherName((prev) => prev || prof.profile.full_name);
     setPassword('');
   };
 
@@ -283,43 +272,46 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
             Back
           </button>
 
-          <div className="rounded-2xl border border-white/10 bg-[#0d1f18] p-8">
+          <div className="rounded-2xl border border-white/10 bg-[#0d1f18] p-6 sm:p-8">
             <h1 className="font-display text-3xl text-[#f4f2ea]">
-              {authMode === 'signin' ? 'Teacher Sign In' : 'Create Faculty Account'}
+              {authMode === 'reset' ? 'Reset Password' : 'Game Master Sign In'}
             </h1>
-            <p className="mt-1.5 text-sm text-[#8ea39a]">Sign in to create rooms and manage swaps.</p>
+            <p className="mt-1.5 text-sm text-[#8ea39a]">
+              {authMode === 'reset'
+                ? 'Enter your Game Master email to receive a reset link.'
+                : 'Sign in with your administrator-provisioned account.'}
+            </p>
 
-            <div className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-[#07120e] p-1 text-sm font-semibold">
-              <button
-                type="button"
-                onClick={() => { setAuthMode('signin'); setError(''); setAuthInfo(''); }}
-                className={`rounded-lg py-2 transition ${authMode === 'signin' ? 'bg-amber-400 text-[#07120e]' : 'text-[#8ea39a]'}`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAuthMode('signup'); setError(''); setAuthInfo(''); }}
-                className={`rounded-lg py-2 transition ${authMode === 'signup' ? 'bg-amber-400 text-[#07120e]' : 'text-[#8ea39a]'}`}
-              >
-                Sign Up
-              </button>
-            </div>
-
-            <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
-              {authMode === 'signup' && (
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#8ea39a]">Full Name</label>
-                  <input required maxLength={80} value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Prof. R. Verma" className={inputCls} />
-                </div>
-              )}
+            <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#8ea39a]">Email</label>
                 <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="faculty@college.edu" className={inputCls} />
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#8ea39a]">Password</label>
-                <input required type="password" minLength={authMode === 'signup' ? 8 : 6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={authMode === 'signup' ? 'Minimum 8 characters' : 'Password'} className={inputCls} />
+              {authMode !== 'reset' && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#8ea39a]">Password</label>
+                  <input required type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className={inputCls} />
+                </div>
+              )}
+
+              <div className="text-right">
+                {authMode === 'signin' ? (
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode('reset'); setError(''); setAuthInfo(''); }}
+                    className="inline-flex min-h-[44px] items-center text-xs text-[#8ea39a] underline-offset-4 hover:text-amber-300 hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => { setAuthMode('signin'); setError(''); setAuthInfo(''); }}
+                    className="inline-flex min-h-[44px] items-center text-xs text-[#8ea39a] underline-offset-4 hover:text-amber-300 hover:underline"
+                  >
+                    Back to Sign In
+                  </button>
+                )}
               </div>
 
               {error && (
@@ -335,9 +327,9 @@ export default function TeacherPortal({ session, onBack, onCreated, onLogout }) 
                 </div>
               )}
 
-              <button disabled={authBusy} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-3.5 text-base font-bold text-[#07120e] hover:bg-amber-300 disabled:opacity-40">
+              <button disabled={authBusy} type="submit" className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-3.5 text-base font-bold text-[#07120e] hover:bg-amber-300 disabled:opacity-40">
                 {authBusy && <Loader2 size={16} className="animate-spin" />}
-                {authMode === 'signin' ? 'Sign In' : 'Sign Up'}
+                {authMode === 'reset' ? 'Send Reset Link' : 'Sign In'}
               </button>
             </form>
           </div>

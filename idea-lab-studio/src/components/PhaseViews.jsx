@@ -312,7 +312,7 @@ export function Phase0Camp({ ws, updateWs, grantReward, locked, defaultName = ''
             </div>
 
             {/* Visual 5-Slot Pack Indicator */}
-            <div className="mt-6 grid grid-cols-5 gap-2.5">
+            <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
               {Array.from({ length: SURVIVAL_LIMIT }).map((_, idx) => {
                 const id = picked[idx];
                 const item = id ? SURVIVAL_ITEMS.find((x) => x.id === id) : null;
@@ -1274,7 +1274,7 @@ export function Phase5Summit({ ws, updateWs, locked, onComplete }) {
           {ws.persona?.title || 'Explorer Squad'} — stand by what your team discovered, built, and adapted.
         </p>
 
-        <div className="mx-auto mt-8 grid max-w-xl grid-cols-3 gap-4">
+        <div className="mx-auto mt-8 grid max-w-xl grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-amber-400/35 bg-amber-400/10 p-5">
             <div className="font-display tabular-nums text-4xl text-amber-200">{ws.sparks}</div>
             <div className="mt-1 text-xs font-bold uppercase tracking-wider text-amber-200/80">Sparks</div>
